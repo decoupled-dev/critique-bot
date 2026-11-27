@@ -53,6 +53,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from critique_bot.agent_shell import split_command
+
 PACKAGE_SRC = Path(__file__).resolve().parents[1]
 REPO_ROOT = PACKAGE_SRC.parent
 DEFAULT_SUITE = REPO_ROOT / "tests" / "eval_tasks"
@@ -263,7 +265,8 @@ class CritRunner(Runner):
 
     def __init__(self, command: str = "", config: str = "", keep_home: bool = False, ask_commands: bool = False,
                  packs: tuple[str, ...] = ()) -> None:
-        self.command = command or f"{shlex.quote(sys.executable)} -m critique_bot --as-crit"
+        python = subprocess.list2cmdline([sys.executable]) if sys.platform == "win32" else shlex.quote(sys.executable)
+        self.command = command or f"{python} -m critique_bot --as-crit"
         #: Domain packs turned on in every trial's workspace (``--packs aosp``), for with/without comparisons.
         self.packs = tuple(packs)
         self.config = config
@@ -288,7 +291,7 @@ class CritRunner(Runner):
         if not self.keep_home:
             env["CRIT_HOME"] = str(out_dir.parent / f".crit-home-{out_dir.name}")
         env["PYTHONPATH"] = str(PACKAGE_SRC) + os.pathsep + env.get("PYTHONPATH", "")
-        command = [*shlex.split(self.command), "--yes", "--output-dir", str(out_dir)]
+        command = [*split_command(self.command), "--yes", "--output-dir", str(out_dir)]
         if self.config:
             command += ["--config", str(Path(self.config).expanduser().resolve())]
         command.append(task.spec["prompt"])
@@ -355,7 +358,7 @@ class OpencodeRunner(Runner):
         self.model = model
 
     def version(self) -> str:
-        binary = shlex.split(self.command)[0]
+        binary = split_command(self.command)[0]
         try:
             return subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=30).stdout.strip()
         except (OSError, subprocess.TimeoutExpired):
@@ -363,7 +366,7 @@ class OpencodeRunner(Runner):
 
     def argv(self, prompt: str) -> list[str]:
         out = []
-        for part in shlex.split(self.command):
+        for part in split_command(self.command):
             if part == "{prompt}":
                 out.append(prompt)
             elif part == "{model_flag}":

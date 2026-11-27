@@ -31,7 +31,6 @@ import importlib
 import importlib.util
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -254,7 +253,7 @@ def lint_commands(name: str, settings: dict[str, Any] | None) -> list[str]:
 def _argv(command: str, file: str) -> list[str] | None:
     """``command`` as argv with ``{file}`` and ``{python}`` filled in; None when its program is missing."""
     try:
-        words = shlex.split(command, posix=os.name != "nt")
+        words = agent_shell.split_command(command)
     except ValueError:
         return None
     if not words:
