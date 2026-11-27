@@ -157,6 +157,15 @@ def file_hash(path: Path) -> str:
 
 
 def _key(path: Path) -> str:
+    """The store key of ``path``: one key per file, however the path was spelled.
+
+    On Windows one file has many spellings: an 8.3 short name (``C:\\Users\\RUNNER~1``, which
+    ``%TEMP%`` often holds) and the long name ``Path.resolve()`` returns, so ``crit trust``
+    (which resolves) and the check (which may not) would use different keys there.
+    ``realpath`` gives the long name. Elsewhere the key stays the absolute path.
+    """
+    if sys.platform == "win32":
+        return str(Path(os.path.realpath(path)))
     return str(Path(os.path.abspath(path)))
 
 
@@ -336,7 +345,8 @@ def _content_hash(path: Path) -> str | None:
 
 
 def _covers(path: Path, data: bytes) -> dict[str, str | None]:
-    return {str(item): _content_hash(item) for item in referenced_files(path, data=data)}
+    # From the canonical spelling, so an approval and a later check name the same files (Windows 8.3 names).
+    return {str(item): _content_hash(item) for item in referenced_files(Path(_key(path)), data=data)}
 
 
 # --------------------------------------------------------------------------- approvals of extension files
