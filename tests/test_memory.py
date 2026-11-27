@@ -64,6 +64,10 @@ def make_project(root: Path) -> None:
 class _Tmp(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
+        # A cleanup, not tearDown: cleanups run after tearDown, last added first, so the
+        # connections conn() registers are closed before the folder goes (Windows cannot
+        # delete an open index.db).
+        self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name).resolve()
         self.crit_home = mock.patch.dict(os.environ, {"CRIT_HOME": str(self.root / "_crit_home")})
         self.crit_home.start()
@@ -79,7 +83,6 @@ class _Tmp(unittest.TestCase):
                 pass
         index_engine.wait_all(10)
         self.crit_home.stop()
-        self.tmp.cleanup()
 
     def store(self, **kwargs) -> MemoryStore:
         found = MemoryStore(db_path(self.root), **kwargs)

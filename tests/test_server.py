@@ -183,7 +183,8 @@ class SecurityTest(_ServerCase):
         if os.name == "posix":
             for path in (server.server_file(), server.token_file()):
                 self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600, path)
-        self.assertEqual(api_client.Client.from_server_file().health()["project"], str(self.root))
+        # The server names the project by its resolved path (the long name of a Windows 8.3 temp path).
+        self.assertEqual(api_client.Client.from_server_file().health()["project"], str(self.root.resolve()))
         self.app.close()
         self.assertFalse(server.token_file().exists())
 

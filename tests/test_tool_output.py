@@ -87,7 +87,7 @@ class ReadWindowTests(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_long_file_gets_a_100_line_window(self) -> None:
-        (self.root / "long.txt").write_text("".join(f"line {i}\n" for i in range(1, 2432)), encoding="utf-8")
+        (self.root / "long.txt").write_text("".join(f"line {i}\n" for i in range(1, 2432)), encoding="utf-8", newline="\n")
         out = execute("read_files", {"path": "long.txt"}, ToolContext(workspace=self.root, max_chars=100_000))["output"]
         self.assertIn("(lines 1-100 of 2,431)", out)
         self.assertIn("100|line 100", out)
@@ -95,7 +95,7 @@ class ReadWindowTests(unittest.TestCase):
         self.assertIn("next offset=101", out)
 
     def test_file_up_to_300_lines_is_read_whole(self) -> None:
-        (self.root / "mid.txt").write_text("".join(f"line {i}\n" for i in range(1, 301)), encoding="utf-8")
+        (self.root / "mid.txt").write_text("".join(f"line {i}\n" for i in range(1, 301)), encoding="utf-8", newline="\n")
         out = execute("read_files", {"path": "mid.txt"}, ToolContext(workspace=self.root, max_chars=100_000))["output"]
         self.assertIn("(lines 1-300 of 300)", out)
         self.assertIn("300|line 300", out)
