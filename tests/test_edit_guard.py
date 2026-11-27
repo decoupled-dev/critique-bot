@@ -46,6 +46,8 @@ class ParseTests(unittest.TestCase):
         self.assertTrue(problem)
 
     @unittest.skipUnless(shutil.which("bash"), "bash")
+    @unittest.skipIf(sys.platform == "win32", "POSIX only: crit does not run bash -n on Windows (the bash on PATH "
+                     "may be WSL's launcher or Git's), so shell scripts get no parse check there")
     def test_shell_scripts_use_bash_n(self) -> None:
         parse = edit_guard.parse_check("run.sh", "if true; then\n  echo hi\n")
         self.assertTrue(parse.broken)
