@@ -28,7 +28,9 @@ class _Isolated(unittest.TestCase):
         self.base = Path(self.tmp.name).resolve()
         self.home = self.base / "home"
         (self.home / ".crit").mkdir(parents=True)
-        env = mock.patch.dict(os.environ, {"HOME": str(self.home), "CRIT_HOME": str(self.home / ".crit")})
+        # USERPROFILE: what the home folder is on Windows (os.path.expanduser reads it there, not HOME).
+        env = mock.patch.dict(os.environ, {"HOME": str(self.home), "USERPROFILE": str(self.home),
+                                           "CRIT_HOME": str(self.home / ".crit")})
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop(project_home.ENV_EVAL_SETTINGS, None)

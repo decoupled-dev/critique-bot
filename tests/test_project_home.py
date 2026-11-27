@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from critique_bot.project_home import (
     check_command_from_notes,
@@ -59,11 +62,16 @@ class BotHomeTests(unittest.TestCase):
 
     def test_find_walks_upward(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            init_bot_home(root)
-            nested = root / "src" / "app"
-            nested.mkdir(parents=True)
-            found = find_bot_home(nested)
+            root = Path(tmp) / "repo"
+            root.mkdir()
+            # On Windows crit cannot check who owns a .crit above the start folder, so it believes
+            # one only in the user's profile: put the project in a (stand-in) profile there.
+            profile = mock.patch.dict(os.environ, {"USERPROFILE": tmp}) if os.name == "nt" else contextlib.nullcontext()
+            with profile:
+                init_bot_home(root)
+                nested = root / "src" / "app"
+                nested.mkdir(parents=True)
+                found = find_bot_home(nested)
             self.assertIsNotNone(found)
             assert found is not None
             self.assertEqual(found.root, root.resolve())
