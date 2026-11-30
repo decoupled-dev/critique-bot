@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Update an installed crit-gpu image with the crit code of this checkout, offline: no base image
+# or package download, only the image already on this machine. From the repository root:
+#
+#   git pull
+#   docker build -f docker/Dockerfile.update -t crit-gpu:latest .
+#   docker rm -f crit      # then the same docker run as before
+#
+# For a new llama.cpp or new Python packages, build docker/Dockerfile (needs network) instead.
+ARG BASE=crit-gpu:latest
+FROM ${BASE}
+COPY src/critique_bot/ /opt/crit/lib/python3.12/site-packages/critique_bot/
+COPY docker/entrypoint.sh /usr/local/bin/crit-gpu
+RUN chmod 755 /usr/local/bin/crit-gpu \
+ && find /opt/crit/lib/python3.12/site-packages/critique_bot -name __pycache__ -prune -exec rm -rf {} + \
+ && /opt/crit/bin/python -m compileall -q /opt/crit/lib/python3.12/site-packages/critique_bot

@@ -32,6 +32,14 @@ cat crit-gpu.tar.gz.part-* > crit-gpu-2026-11-30.tar.gz
 sha256sum -c crit-gpu-2026-11-30.tar.gz.sha256 && docker load < crit-gpu-2026-11-30.tar.gz
 ```
 
+**Update crit in an installed image** (offline: it builds on the image already loaded):
+
+```bash
+git pull
+docker build -f docker/Dockerfile.update -t crit-gpu:latest .
+docker rm -f crit      # then the same docker run as before
+```
+
 **Or build or save it yourself:**
 
 On a machine with network access, from the repository root:

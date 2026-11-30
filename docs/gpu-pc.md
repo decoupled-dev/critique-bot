@@ -210,7 +210,8 @@ Docker is not a virtual machine: the container shares the GPU PC's kernel. For V
 | Stop, start | `docker stop crit` · `docker start crit` |
 | Get the address again | `docker logs crit 2>&1 \| grep open:` (a new token after each start) |
 | Change the model or an option | `docker rm -f crit`, then the `docker run` above with the new `--model` or option |
-| Update the image | Load or build the new `crit-gpu:latest`, then `docker rm -f crit` and `docker run` again |
+| Update crit (offline) | `cd ~/crit/critique-bot && git pull && docker build -f docker/Dockerfile.update -t crit-gpu:latest .`, then `docker rm -f crit` and `docker run` again |
+| Update everything (new llama.cpp) | Load a new Release or build `docker/Dockerfile`, then `docker rm -f crit` and `docker run` again |
 | crit's log | `docker logs crit` |
 | The model server's log | `docker exec crit tail -50 /work/logs/llama/llama-server.log` |
 | Check the model and its tool calling | `docker exec -it crit crit doctor model` |
