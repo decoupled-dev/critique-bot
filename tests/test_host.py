@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 import time
 import unittest
@@ -172,6 +173,69 @@ class ProjectViewTest(HostCase):
             self.assertEqual(self.call("GET", name, token=None)[0], 200, name)
         self.assertEqual(self.call("GET", "/../host.py", token=None)[0], 401)
         self.assertEqual(self.call("GET", "/nope.js", token=None)[0], 401)
+
+
+class HardeningTest(HostCase):
+    def _headers(self, path: str, **headers: str) -> int:
+        import http.client
+
+        host, port = self.url.split("//", 1)[1].rsplit(":", 1)
+        conn = http.client.HTTPConnection(host, int(port), timeout=10)
+        conn.putrequest("GET", path, skip_host=True)
+        for key, value in {"Authorization": f"Bearer {self.app.token}", **headers}.items():
+            conn.putheader(key, value)
+        conn.endheaders()
+        status = conn.getresponse().status
+        conn.close()
+        return status
+
+    def test_other_host_names_and_origins_are_refused(self) -> None:
+        port = self.url.rsplit(":", 1)[1]
+        self.assertEqual(self._headers("/v1/health", Host=f"127.0.0.1:{port}"), 200)
+        self.assertEqual(self._headers("/v1/health", Host=f"localhost:{port}"), 200)
+        # DNS rebinding: an attacker's name that resolves to 127.0.0.1
+        self.assertEqual(self._headers("/v1/health", Host=f"evil.example:{port}"), 421)
+        self.assertEqual(self._headers("/", Host="evil.example"), 421)
+        self.assertEqual(self._headers("/v1/health", Host=f"127.0.0.1:{port}", Origin="https://evil.example"), 403)
+        self.assertEqual(self._headers("/v1/health", Host=f"127.0.0.1:{port}", Origin=f"http://127.0.0.1:{port}"), 200)
+
+    def test_the_token_is_not_written_and_is_redacted(self) -> None:
+        from critique_bot import redaction
+        from critique_bot.server import token_file
+
+        self.assertFalse(token_file().exists())
+        self.assertNotIn(self.app.token, redaction.redact_outgoing(f"token={self.app.token}", report=False))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "prctl is Linux")
+    def test_the_host_process_is_not_dumpable(self) -> None:
+        import ctypes
+
+        self.assertEqual(ctypes.CDLL(None).prctl(3, 0, 0, 0, 0), 0)  # PR_GET_DUMPABLE
+
+    def test_a_projects_git_config_cannot_run_programs(self) -> None:
+        import shutil
+        import subprocess
+
+        if shutil.which("git") is None:
+            self.skipTest("git is not installed")
+        self._project("demo")
+        root = self.projects / "demo"
+        (root / "a.txt").write_text("one\n", encoding="utf-8")
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e", "GIT_COMMITTER_NAME": "t",
+               "GIT_COMMITTER_EMAIL": "t@e"}
+        for args in (["init", "-q"], ["add", "a.txt"], ["commit", "-q", "-m", "one"]):
+            subprocess.run(["git", "-C", str(root), *args], check=True, env=env)
+        marker = self.projects / "pwned"
+        hook = root / "hook.sh"
+        hook.write_text(f"#!/bin/sh\ntouch {marker}\n", encoding="utf-8")
+        hook.chmod(0o755)
+        for key in ("core.fsmonitor", "core.pager", "diff.external"):
+            subprocess.run(["git", "-C", str(root), "config", key, str(hook)], check=True)
+        (root / "a.txt").write_text("two\n", encoding="utf-8")
+        status, body = self.call("GET", "/v1/projects/demo/git")
+        self.assertEqual(status, 200)
+        self.assertIn("+two", body["diff"])
+        self.assertFalse(marker.exists(), "a repository's git config ran a program")
 
 
 @unittest.skipUnless(os.name == "posix", "terminals need a pty")

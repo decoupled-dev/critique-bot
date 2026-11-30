@@ -40,7 +40,8 @@ docker network create -d bridge \
   --subnet 172.30.99.0/24 --gateway 172.30.99.1 crit-isolated      # once
 
 docker run -d --name crit --gpus all --network crit-isolated --dns 127.0.0.1 \
-  --cap-drop ALL --security-opt no-new-privileges:true \
+  --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add KILL --cap-add SETUID --cap-add SETGID \
+  --security-opt no-new-privileges:true --read-only --tmpfs /tmp:rw,exec,nosuid,size=4g --tmpfs /var/tmp:rw,nosuid,size=1g --pids-limit 4096 \
   -p 127.0.0.1:8765:8765 \
   -v /data/models:/models:ro -v crit-work:/work \
   crit-gpu:latest --model /models/Qwen3.6-27B-Q4_K_M.gguf --ctx 131072
@@ -71,7 +72,9 @@ Start options (after the image name; each also works as an environment variable)
 | `--adb HOST:PORT` | off | the host's adb server (see below) |
 | `-- ARGS` | | anything after `--` goes to llama-server unchanged (e.g. `-- --flash-attn on -ctk q8_0`) |
 
-A fixed token instead of a new one per start: `-e CRIT_HOST_TOKEN=...`.
+A fixed token instead of a new one per start: `-e CRIT_HOST_TOKEN=...`. For the strictest setup
+leave it out: the container's entrypoint keeps environment variables it started with, and the
+agents run as the same user, so a token from the environment is one they could find.
 
 ## Using it
 
@@ -101,10 +104,31 @@ nothing else is opened:
 1. On the GPU PC, let the container reach the host's adb server on the bridge address only:
    ```bash
    adb start-server
-   socat TCP-LISTEN:5037,bind=172.30.99.1,reuseaddr,fork TCP:127.0.0.1:5037 &
+   socat TCP-LISTEN:5037,bind=172.30.99.1,range=172.30.99.0/24,reuseaddr,fork TCP:127.0.0.1:5037 &
    ```
+   `range=` matters: Linux accepts packets for the bridge address on any interface, so without it a
+   machine on the LAN that adds a route could reach the device.
 2. Start the container with `--adb 172.30.99.1:5037` (compose: `ADB_SERVER=172.30.99.1:5037`).
    Inside, adb and crit's adb tools use `127.0.0.1:5037` as usual.
+
+Turning adb on gives the agents a way out: the device has its own network (`adb shell curl …`),
+and `adb connect NAME:PORT` makes the host's adb server look a name up. Leave it off unless the
+task needs the device.
+
+## Users
+
+Four users in the container, so no process can reach another's secrets:
+
+| User | uid | Runs | Can write |
+|---|---|---|---|
+| `crit` | 1000 | every program crit starts: the agents' commands, git, rg, ctags, linters, MCP servers | the projects |
+| `crit-host` | 1001 | `crit host` | `/work/crit-home` (settings, trust approvals, sessions' home) and each project's `.crit`, both private; it keeps only CAP_SETUID/CAP_SETGID to start programs as `crit` and `you` |
+| `llama` | 1002 | llama-server and the adb relay | its log only |
+| `you` | 1003 | the page's terminals | `/work/user-home` and the projects |
+
+Group 1000 shares the projects. The entrypoint runs as root only to set up `/work`. Copy code in
+with `docker cp -a` so it keeps a group-writable layout; the first start after an upgrade from
+an image without the split fixes owners once.
 
 ## How isolated it is
 
@@ -117,12 +141,28 @@ nothing else is opened:
   one-way packets could leave with a private source address (no connection forms, but a few
   bytes could reach a LAN host); and the GPU PC's own services (anything listening on
   `0.0.0.0`) are reachable on the bridge address `172.30.99.1`. Run once after creating the
-  network, and again after each reboot (or from a systemd unit after `docker.service`):
+  network; `docker/crit-lockdown.service` applies them again at every boot, before the container
+  starts (install steps are at the top of that file):
   ```bash
   sudo docker/lockdown.sh          # nothing leaves the bridge; the host's services are closed to it
   sudo docker/lockdown.sh --adb    # the same, but the adb relay port 5037 stays open
   sudo docker/lockdown.sh --status # show the rules; --remove takes them out
   ```
+- **The token and the agents**: the agents' commands run as the same user as `crit host`, so
+  `crit host` keeps the token away from them: it writes no token file, removes the token from the
+  environment the agents inherit, makes its own process non-dumpable (its `/proc` files cannot be
+  read by processes of the same user), and redacts the token from everything sent to the model
+  or logged. The page answers only to `localhost` / `127.0.0.1` in its Host header and refuses
+  other sites' Origins, so a web page that points its own name at 127.0.0.1 gets nothing.
+- **Read-only image**: the root filesystem is read-only (`--read-only`); writes go to the
+  `crit-work` volume and to `/tmp` in memory. `--pids-limit 4096` stops a runaway build.
+- **Projects from elsewhere**: the page's git view switches off every git setting that runs a
+  program (fsmonitor, hooks, pagers, external diff and textconv drivers).
+- **Resources**: add `--memory 48g --memory-swap 48g` (compose: `mem_limit`, `memswap_limit`)
+  sized to the GPU PC, so a runaway build cannot freeze it. `--pids-limit 4096` is already set.
+- **uid mapping**: uid 1000 in the container is uid 1000 on the GPU PC (often your own account).
+  For defence in depth turn on Docker's user-namespace remapping (`"userns-remap": "default"` in
+  `/etc/docker/daemon.json`, then restart Docker), so container users map to unused host ids.
 - **Not a VM**: the container shares the GPU PC's kernel. The settings above (no capabilities,
   no new privileges, a normal user) make an escape hard, not impossible; for VM-level
   isolation run the whole thing inside a VM.

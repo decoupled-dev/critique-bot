@@ -1208,6 +1208,8 @@ def _main_serve(argv: list[str]) -> int:
                         help="listen on this address instead of 127.0.0.1 (another machine's reach needs --insecure)")
     parser.add_argument("--insecure", action="store_true",
                         help="allow a non-loopback --listen address without TLS (a trusted network only)")
+    parser.add_argument("--allow-name", action="append", default=[], metavar="NAME",
+                        help="a host name clients use for this server besides localhost and the listen address (repeatable)")
     args = parser.parse_args(argv)
     host = args.listen or server.DEFAULT_HOST
     try:
@@ -1221,7 +1223,7 @@ def _main_serve(argv: list[str]) -> int:
     config, home = found
     try:
         app = server.CritServer(Engine(config, home), host=host, port=args.port,
-                                insecure=args.insecure)
+                                insecure=args.insecure, names=args.allow_name)
     except server.ServerError as exc:
         log.notice(f"crit serve: {exc}")
         return 1
@@ -1252,8 +1254,23 @@ def _main_host(argv: list[str]) -> int:
     parser.add_argument("--insecure", action="store_true",
                         help="allow a non-loopback --listen address without TLS (a container's own network only)")
     parser.add_argument("--token-env", default="CRIT_HOST_TOKEN",
-                        help="take the token from this environment variable when it is set (default: CRIT_HOST_TOKEN)")
+                        help="take the token from this environment variable when it is set (default: CRIT_HOST_TOKEN; "
+                        "processes started before crit host can still read it: prefer the token crit host makes)")
+    parser.add_argument("--allow-name", action="append", default=[], metavar="NAME",
+                        help="a host name the browser uses for this page besides localhost / 127.0.0.1 (repeatable)")
+    parser.add_argument("--peer", action="append", default=[], metavar="ADDRESS",
+                        help="accept connections only from this address (repeatable; default: CRIT_HOST_PEERS, "
+                        "else any). In the container: the bridge gateway, so processes inside cannot connect")
     args = parser.parse_args(argv)
+    peers = list(args.peer) + [item for item in os.environ.get("CRIT_HOST_PEERS", "").replace(",", " ").split() if item]
+    from critique_bot import runas
+
+    try:  # before anything starts a process: in the container every program runs as the agents' user
+        if runas.activate():
+            log.info("crit host: programs run as the agents' user; terminals as the person's")
+    except RuntimeError as exc:
+        log.notice(f"crit host: {exc}")
+        return 1
     listen = args.listen or server.DEFAULT_HOST
     found = _find_config(args.config, args.projects, ask=False)
     if isinstance(found, int):
@@ -1263,10 +1280,13 @@ def _main_host(argv: list[str]) -> int:
         _log_config(config)
     except ConfigError as exc:
         return _config_error(exc)
-    token = (os.environ.get(args.token_env) or "").strip() or None
+    token = (os.environ.pop(args.token_env, "") or "").strip() or None  # out of what the agents inherit
+    if token:
+        log.warn(f"crit host: the token comes from {args.token_env}; processes that started before crit host "
+                 "(the container's entrypoint) still carry it. For the strictest setup let crit host make one.")
     try:
         app = host_mod.HostServer(Path(args.projects), config, host=listen, port=args.port,
-                                  insecure=args.insecure, token=token)
+                                  insecure=args.insecure, token=token, names=args.allow_name, peers=peers)
     except (server.ServerError, host_mod.HostError) as exc:
         log.notice(f"crit host: {exc}")
         return 1

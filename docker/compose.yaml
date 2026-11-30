@@ -31,8 +31,16 @@ services:
     networks: [isolated]
     dns: [127.0.0.1]              # no name lookups leave the container
     cap_drop: [ALL]
+    # Only the entrypoint (root, setting up /work) uses these; crit host keeps SETUID/SETGID to
+    # start programs as the agents' user, and every other process has none.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETUID, SETGID]
     security_opt:
       - no-new-privileges:true
+    read_only: true               # the image cannot be changed from inside; /work and /tmp hold all writes
+    tmpfs:
+      - /tmp:rw,exec,nosuid,size=4g
+      - /var/tmp:rw,nosuid,size=1g
+    pids_limit: 4096              # a runaway build or fork bomb stops here
     shm_size: "2gb"
     restart: unless-stopped
 

@@ -6,7 +6,8 @@
 #
 # The container is meant to run with no network out: the model, crit, the projects and
 # the build tools are all inside. The model file is mounted read-only at start.
-ARG LLAMA_IMAGE=ghcr.io/ggml-org/llama.cpp:server-cuda
+# Pinned to the digest this image was built and tested with; pass --build-arg LLAMA_IMAGE=... to move.
+ARG LLAMA_IMAGE=ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:c4077ed0aa6ac77c36651245188580cd39e28a6389c538431c8bcb4008871396
 FROM ${LLAMA_IMAGE}
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -39,24 +40,32 @@ RUN python3 -m venv /opt/crit \
 COPY docker/entrypoint.sh /usr/local/bin/crit-gpu
 RUN chmod 755 /usr/local/bin/crit-gpu
 
-# Everything the agents read and write lives under /work (a volume of its own).
+# Four users, so no process can reach another's secrets (see docker/README.md, "Users"):
+#   crit       1000  every program crit starts (the agents' commands, git, rg, linters)
+#   crit-host  1001  crit host itself; its settings, trust approvals and token are its own
+#   llama      1002  llama-server (and the adb relay)
+#   you        1003  the page's terminals (the person)
+# Group 1000 (crit) shares the projects between them. The entrypoint starts as root only to set
+# up /work and then starts each program as its user, with only the capabilities it needs.
 RUN (userdel --remove ubuntu 2>/dev/null || true) \
- && useradd --create-home --uid 1000 --shell /bin/bash crit \
- && mkdir -p /work/projects /work/crit-home /work/logs /models \
- && chown -R crit:crit /work
+ && groupadd --gid 1000 crit \
+ && useradd --uid 1000 --gid 1000 --no-create-home --home-dir /work/agent-home --shell /bin/bash crit \
+ && useradd --uid 1001 --gid 1000 --no-create-home --home-dir /work/crit-home --shell /usr/sbin/nologin crit-host \
+ && useradd --uid 1002 --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin llama \
+ && useradd --uid 1003 --gid 1000 --no-create-home --home-dir /work/user-home --shell /bin/bash you \
+ && mkdir -p /work /models
 # llama-server finds its libraries in /app (its runpath also has the working folder, which is /work here).
 ENV LD_LIBRARY_PATH=/app:/usr/local/nvidia/lib64:/usr/local/nvidia/lib:/usr/local/cuda/lib64 \
     CRIT_HOME=/work/crit-home \
     CRIT_PROJECTS=/work/projects \
-    HOME=/work/crit-home \
     DO_NOT_TRACK=1
-USER crit
 WORKDIR /work
 VOLUME ["/work"]
 EXPOSE 8765
 
+# The page itself accepts only Docker's port forward, so the check only opens the port.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=600s \
-  CMD curl -fsS http://127.0.0.1:8080/health >/dev/null && curl -fsS -o /dev/null http://127.0.0.1:8765/ || exit 1
+  CMD curl -fsS http://127.0.0.1:8080/health >/dev/null && bash -c 'exec 3<>/dev/tcp/127.0.0.1/8765' || exit 1
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/crit-gpu"]
 CMD ["--help"]

@@ -342,6 +342,9 @@ def _sibling_copy(path: Path, text: str, like: agent_edit.TextFile | None) -> Pa
     try:
         handle, temp = tempfile.mkstemp(prefix=".crit-lint-", suffix=path.suffix, dir=str(path.parent))
         os.close(handle)
+        from critique_bot import runas
+
+        runas.share(temp)  # the linter runs as the agents' user in the container
         agent_edit.save_text(Path(temp), text, like)
         return Path(temp)
     except (OSError, ValueError):

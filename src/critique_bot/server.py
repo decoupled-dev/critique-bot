@@ -72,6 +72,31 @@ def token_file() -> Path:
     return crit_home() / TOKEN_FILE
 
 
+#: Host names a request may name in its Host header (and an Origin may carry): the loopback ones,
+#: plus the listen address and any the operator adds. Anything else is refused, so a web page
+#: that points its own DNS name at 127.0.0.1 (DNS rebinding) cannot talk to the server.
+LOOPBACK_NAMES = frozenset({"localhost", "127.0.0.1", "::1", "localhost.localdomain"})
+
+
+def host_name(value: str) -> str:
+    """The host part of a Host header or an Origin (no port, no brackets, lowercase)."""
+    text = (value or "").strip().lower()
+    if "://" in text:
+        text = urlsplit(text).netloc
+    if text.startswith("["):
+        return text[1:text.find("]")] if "]" in text else text[1:]
+    return text.rsplit(":", 1)[0] if text.count(":") == 1 else text
+
+
+def allowed_names(listen: str, extra: Any = ()) -> frozenset[str]:
+    names = set(LOOPBACK_NAMES)
+    bare = listen.strip("[]").lower()
+    if bare and bare not in {"0.0.0.0", "::"}:  # nosec B104 - a comparison, not a bind
+        names.add(bare)
+    names.update(str(item).strip().lower() for item in extra if str(item).strip())
+    return frozenset(names)
+
+
 def is_loopback(host: str) -> bool:
     """True for localhost and loopback addresses (IPv4 and IPv6)."""
     if host.strip().lower() in {"localhost", "localhost.localdomain"}:
@@ -127,7 +152,7 @@ def read_server_info() -> dict[str, Any] | None:
 MAX_CONNECTIONS = 64
 #: Seconds a connection may sit before it has sent an authorized request (SF-10). Once the token
 #: checks out the connection has no timeout (an event stream stays open as long as it is read).
-IDLE_TIMEOUT_S = 30.0
+IDLE_TIMEOUT_S = 10.0
 
 
 class _BoundedServer(ThreadingHTTPServer):
@@ -338,10 +363,11 @@ class CritServer(EngineRoutes):
     """The HTTP server around an :class:`Engine`."""
 
     def __init__(self, engine: Engine, *, host: str = DEFAULT_HOST, port: int = 0, insecure: bool = False,
-                 token: str | None = None, publish: bool = True) -> None:
+                 token: str | None = None, publish: bool = True, names: Any = ()) -> None:
         check_bind(host, insecure=insecure)
         self.engine = engine
         self.host = host
+        self.allowed_names = allowed_names(host, names)
         self.token = token or secrets.token_urlsafe(32)
         self.publish = publish
         self.stopping = threading.Event()
@@ -491,8 +517,30 @@ class _Handler(BaseHTTPRequestHandler):
     def do_DELETE(self) -> None:  # noqa: N802
         self._dispatch("DELETE")
 
+    def _check_origin(self) -> None:
+        """Refuse a Host or Origin this server does not answer to (DNS rebinding, cross-site calls)."""
+        names = getattr(self.app, "allowed_names", None)
+        if not names:
+            return
+        if host_name(self.headers.get("Host") or "") not in names:
+            raise HttpError(421, "wrong_host", "this server answers only to its own address")
+        origin = self.headers.get("Origin")
+        if origin and origin != "null" and host_name(origin) not in names:
+            raise HttpError(403, "cross_origin", "requests from other sites are refused")
+
     def _dispatch(self, method: str) -> None:
+        peers = getattr(self.app, "peers", None)
+        if peers and self.client_address[0] not in peers:
+            # In the container only Docker's port forward (the bridge gateway) may connect; the
+            # agents' processes inside it cannot reach the page at all, token or not.
+            self.close_connection = True
+            try:
+                self.connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            return
         try:
+            self._check_origin()
             if method == "GET":
                 page = getattr(self.app, "public_page", None)
                 found = page(urlsplit(self.path).path) if callable(page) else None
@@ -508,6 +556,8 @@ class _Handler(BaseHTTPRequestHandler):
             status, payload = result if isinstance(result, tuple) else (200, result)
             self._json(status, payload)
         except HttpError as exc:
+            # The body of a refused request may still be unread: never reuse this connection.
+            self.close_connection = True
             try:
                 self._json(exc.status, {"error": {"code": exc.code, "message": exc.message}})
             except OSError:
@@ -555,6 +605,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
         if status == 401:
             self.send_header("WWW-Authenticate", 'Bearer realm="crit"')
         self.end_headers()

@@ -349,6 +349,7 @@ async function loadGit() {
       $("branch").textContent = state.branch;
       $("sb-branch").textContent = state.branch ? `⎇ ${state.branch}` : "";
     }
+    state.gitRefused = data.refused || "";
     drawChanges();
     drawTree();
   } catch (err) { /* the tree still works */ }
@@ -361,7 +362,9 @@ function drawChanges() {
     el("button", { type: "button", title: path, onclick: () => openDiff(path) },
       el("span", { class: `code git-${code}` }, code), el("span", { class: `git-${code}` }, baseName(path)),
       el("span", { class: "muted" }, path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "")))));
-  if (!rows.length) $("changes").replaceChildren(el("li", { class: "muted", style: "padding: 2px 10px" }, "No changes."));
+  if (state.gitRefused) $("changes").replaceChildren(el("li", { class: "error", style: "padding: 2px 10px", title: state.gitRefused },
+    "Git is not shown: this repository's config would run a program."));
+  else if (!rows.length) $("changes").replaceChildren(el("li", { class: "muted", style: "padding: 2px 10px" }, "No changes."));
 }
 
 function fileDiff(path) {

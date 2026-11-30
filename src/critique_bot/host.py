@@ -35,6 +35,7 @@ import os
 import re
 import secrets
 import socket
+import sys
 import threading
 from importlib import resources
 from pathlib import Path
@@ -44,6 +45,7 @@ from critique_bot import __version__, log, model_api, terminals
 from critique_bot.config import BotConfig
 from critique_bot.server import (
     MAX_CONNECTIONS,
+    allowed_names,
     EngineRoutes,
     HttpError,
     _BoundedServer,
@@ -52,7 +54,6 @@ from critique_bot.server import (
     _write_private,
     check_bind,
     server_file,
-    token_file,
 )
 
 #: A project's folder name: what the page and the API call it.
@@ -69,6 +70,8 @@ _SEARCH_SKIP = _HIDDEN_DIRS | {"build", "out", "dist", "target", ".cache"}
 MAX_FILE_BYTES = 1_000_000
 MAX_LISTING = 2000
 MAX_DIFF_BYTES = 400_000
+#: Repository settings that name a program git would run (the same set crit's git tools refuse).
+_GIT_PROGRAM_KEY = re.compile(r"^(?:filter\..+\.(?:clean|smudge|process)|diff\..+\.(?:textconv|command)|merge\..+\.driver)$", re.I)
 
 
 class HostError(RuntimeError):
@@ -159,13 +162,18 @@ class HostServer:
     """The HTTP server around :class:`Projects`, with the web page."""
 
     def __init__(self, projects_root: Path, config: BotConfig, *, host: str = "127.0.0.1", port: int = 8765,
-                 insecure: bool = False, token: str | None = None, publish: bool = True) -> None:
+                 insecure: bool = False, token: str | None = None, publish: bool = True, names: Any = (),
+                 peers: Any = ()) -> None:
         check_bind(host, insecure=insecure)
+        self.allowed_names = allowed_names(host, names)
+        #: When set, the only addresses that may connect (the container's bridge gateway).
+        self.peers = frozenset(str(item).strip() for item in peers if str(item).strip())
         self.stopping = threading.Event()
         self.config = config
         self.projects = Projects(projects_root, config, self.stopping)
         self.terminals = terminals.Terminals()
         self.token = token or secrets.token_urlsafe(32)
+        _protect(self.token)
         self.host = host
         self.publish = publish
         handler = type("HostHandler", (_Handler,), {"app": self})
@@ -207,8 +215,7 @@ class HostServer:
         self.terminals.close()
         self.projects.close()
         if self.publish:
-            for path in (server_file(), token_file()):
-                path.unlink(missing_ok=True)
+            server_file().unlink(missing_ok=True)
 
     def _publish(self) -> None:
         if not self.publish:
@@ -216,11 +223,13 @@ class HostServer:
         import json
         from datetime import datetime, timezone
 
-        _write_private(token_file(), self.token + "\n")
+        # No token file: the agents run as this same user, so a file they can read would hand them
+        # the page's authority (answering their own approvals, opening terminals). The token
+        # lives only in this process's memory and in the address printed at start.
         _write_private(server_file(), json.dumps({
             "url": self.url, "host": self.host, "port": self.port, "pid": os.getpid(),
             "projects": str(self.projects.root), "kind": "host", "version": __version__,
-            "started": datetime.now(timezone.utc).isoformat(timespec="seconds"), "token_file": str(token_file()),
+            "started": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         }, indent=2) + "\n")
 
     def _terminal(self, project: str, method: str, tid: str | None, action: str | None,
@@ -343,7 +352,11 @@ def _project_view(folder: Path, rest: str, query: dict[str, list[str]]) -> Any:
             raise HttpError(404, "not_found", "no such folder in the project")
         entries = []
         try:
-            items = sorted(target.iterdir(), key=lambda item: (not item.is_dir(), item.name.lower()))
+            import itertools
+
+            # A huge folder: read at most a few times the listing cap, then sort what was read.
+            items = sorted(itertools.islice(target.iterdir(), MAX_LISTING * 5),
+                           key=lambda item: (not item.is_dir(), item.name.lower()))
         except OSError as exc:
             raise HttpError(500, "internal", f"cannot list the folder: {exc}") from exc
         for item in items:
@@ -392,11 +405,19 @@ def _git_view(root: Path) -> dict[str, Any]:
     """Branch, status and the diff against HEAD (untracked files listed), by the local git only."""
     import subprocess  # nosec B404 - git with fixed arguments, no shell
 
-    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
+    # A project copied in from elsewhere carries its own .git/config, and some settings there run
+    # programs (core.fsmonitor, a pager, external diff and text-conversion drivers, hooks). The page
+    # only reads, so all of them are switched off; no system or global config is read either.
+    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C",
+           "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_PAGER": "cat", "PAGER": "cat",
+           "GIT_EXTERNAL_DIFF": "", "GIT_ASKPASS": "", "SSH_ASKPASS": ""}
+    safe = ["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "core.hooksPath=/dev/null",
+            "-c", "core.pager=cat", "-c", "diff.external=", "-c", "protocol.allow=never", "-c", "core.sshCommand=false",
+            "-c", f"safe.directory={root}", "-c", "safe.bareRepository=explicit"]
 
     def git(*args: str) -> str | None:
         try:
-            done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, timeout=15, env=env,  # nosec B603 B607
+            done = subprocess.run(["git", "-C", str(root), *safe, *args], capture_output=True, timeout=15, env=env,  # nosec B603 B607
                                   check=False)
         except (OSError, subprocess.SubprocessError):
             return None
@@ -404,14 +425,46 @@ def _git_view(root: Path) -> dict[str, Any]:
 
     if git("rev-parse", "--is-inside-work-tree") is None:
         return {"repo": False}
+    # Filter, diff and merge drivers have names a repository chooses, so they cannot be switched
+    # off one by one: a repository whose own config names one is not read at all.
+    config = git("config", "--list", "--show-scope", "--includes") or ""
+    for line in config.splitlines():
+        scope, _, entry = line.partition("\t")
+        if scope in {"local", "worktree"} and _GIT_PROGRAM_KEY.match(entry.split("=", 1)[0]):
+            return {"repo": True, "refused": f"its .git/config names a program ({entry.split('=', 1)[0]}); "
+                                              "the page does not run git here", "branch": "", "status": [], "diff": ""}
     branch = (git("rev-parse", "--abbrev-ref", "HEAD") or "").strip()
     status = []
     for line in (git("status", "--porcelain=v1", "--untracked-files=all") or "").splitlines()[:2000]:
         if len(line) > 3:
             status.append({"code": line[:2], "path": line[3:]})
-    diff = git("diff", "HEAD", "--no-color", "--no-ext-diff") or git("diff", "--no-color", "--no-ext-diff") or ""
+    diff = (git("diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv")
+            or git("diff", "--no-color", "--no-ext-diff", "--no-textconv") or "")
     truncated = len(diff) > MAX_DIFF_BYTES
     return {"repo": True, "branch": branch, "status": status, "diff": diff[:MAX_DIFF_BYTES], "truncated": truncated}
+
+
+def _protect(token: str) -> None:
+    """Keep the token from the agents, which run as this same user.
+
+    The token is a secret value for redaction (it never reaches a transcript, the model or a log),
+    and on Linux this process becomes non-dumpable: its /proc files (environ, mem, fd) belong to
+    root, and processes of the same user cannot read or trace it. Commands the agents start are
+    dumpable again after their exec, so nothing else changes for them.
+    """
+    from critique_bot import redaction
+
+    redaction.add_secret_value(token)
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.prctl(4, 0, 0, 0, 0) != 0:  # PR_SET_DUMPABLE, 0
+            log.warn("crit host: could not make the process non-dumpable")
+    except (OSError, AttributeError) as exc:
+        log.warn(f"crit host: could not make the process non-dumpable: {exc}")
 
 
 def page_url(server: HostServer, shown_host: str | None = None) -> str:

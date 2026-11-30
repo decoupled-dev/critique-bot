@@ -31,6 +31,7 @@ LAYERS: dict[str, int] = {
     "redaction": CORE,
     "secret_paths": CORE,
     "privacy": CORE,
+    "runas": CORE,
     "egress": CORE,
     "audit": CORE,
     "output": CORE,

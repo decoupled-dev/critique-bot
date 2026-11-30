@@ -144,6 +144,9 @@ def run_python(command: str, workspace: Path, *, timeout: float, env: dict[str, 
         return Run(command, {}, error="not a Python command; pass a coverage report (report=...) for other languages")
     tracer = Path(__file__).with_name("pytrace.py")
     with tempfile.TemporaryDirectory(prefix="crit-cov-") as tmp:
+        from critique_bot import runas
+
+        runas.share(tmp)  # the traced test writes its lines here
         out = Path(tmp) / "lines.json"
         python = sys.executable
         words = shlex.split(command)

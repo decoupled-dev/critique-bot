@@ -30,7 +30,8 @@ class ServerAuthHoldsTest(_ServerCase):
                 while chunk := conn.recv(4096):
                     reply += chunk
                 status = reply.split(b"\r\n", 1)[0]
-            self.assertTrue(status.split()[1] in {b"401", b"501"}, f"{method} {path}: {status!r}")
+            # 421 / 403: refused even before the token (wrong Host, another site's Origin).
+            self.assertTrue(status.split()[1] in {b"401", b"403", b"421", b"501"}, f"{method} {path}: {status!r}")
         status, _ = self.call("GET", "/v1/health", token=self.app.token + "x")
         self.assertEqual(status, 401)
 

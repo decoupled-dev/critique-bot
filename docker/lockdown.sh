@@ -11,9 +11,8 @@
 # packets from the bridge, so one-way packets could leave with a private source address; and
 # the GPU PC's own services (anything listening on 0.0.0.0) are reachable on the bridge
 # address. Two rules close both. Docker's own chain DOCKER-USER is the place Docker leaves for
-# rules like these. iptables rules do not survive a reboot by themselves: run this from a
-# systemd unit after docker.service, or save them with your distribution's tool
-# (iptables-save / netfilter-persistent).
+# rules like these. iptables rules do not survive a reboot by themselves: install
+# docker/crit-lockdown.service, which runs this after Docker starts and before the container.
 set -euo pipefail
 
 BRIDGE="${BRIDGE:-crit-isolated}"
@@ -41,7 +40,9 @@ fi
 
 # Each rule: chain + its arguments, tagged so --remove finds exactly these.
 FORWARD_RULE=(DOCKER-USER -i "$BRIDGE" ! -o "$BRIDGE" -m comment --comment crit-lockdown -j DROP)
-INPUT_DROP=(INPUT -i "$BRIDGE" -m comment --comment crit-lockdown -j DROP)
+# New connections from the container to the host are dropped; replies on connections the host
+# opened (Docker's port forward to the page) still pass, or the page would stop answering.
+INPUT_DROP=(INPUT -i "$BRIDGE" -m conntrack ! --ctstate ESTABLISHED,RELATED -m comment --comment crit-lockdown -j DROP)
 INPUT_ADB=(INPUT -i "$BRIDGE" -p tcp --dport "$ADB_PORT" -m comment --comment crit-lockdown -j ACCEPT)
 
 have() { iptables -C "$@" 2>/dev/null; }

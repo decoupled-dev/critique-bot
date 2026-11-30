@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# Applies docker/lockdown.sh at boot, after Docker has made its chains and before crit-gpu starts.
+#
+#   sudo install -m 0755 docker/lockdown.sh /usr/local/sbin/crit-lockdown
+#   sudo install -m 0644 docker/crit-lockdown.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now crit-lockdown
+#
+# With adb on, change ExecStart to: /usr/local/sbin/crit-lockdown --adb
+[Unit]
+Description=Close the crit-isolated Docker network (crit-gpu)
+After=docker.service
+Requires=docker.service
+Before=crit-gpu.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# The bridge appears when the network exists; wait for it briefly after Docker starts.
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 30); do ip link show crit-isolated >/dev/null 2>&1 && exit 0; sleep 1; done; exit 1'
+ExecStart=/usr/local/sbin/crit-lockdown
+ExecStop=/usr/local/sbin/crit-lockdown --remove
+
+[Install]
+WantedBy=multi-user.target

@@ -26,8 +26,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-#: Terminals one project may have open at once.
+#: Terminals one project may have open at once, and the whole host.
 MAX_PER_PROJECT = 8
+MAX_TOTAL = 24
 #: Scrollback kept per terminal (characters); older output is dropped first.
 MAX_SCROLLBACK = 1_000_000
 #: One input message (a paste) at most.
@@ -60,15 +61,20 @@ class Terminal:
         self.cwd = Path(cwd)
         self.created = datetime.now(timezone.utc).isoformat(timespec="seconds")
         self.cols, self.rows = _size(cols, rows)
+        from critique_bot import runas
+
         argv = _shell()
-        env = {**os.environ, "TERM": "xterm-256color", "COLORTERM": "truecolor", "PWD": str(self.cwd)}
+        identity = runas.terminal()
+        base = identity.env(None) if identity is not None else dict(os.environ)
+        env = {**base, "TERM": "xterm-256color", "COLORTERM": "truecolor", "PWD": str(self.cwd)}
         env.pop("CRIT_HOST_TOKEN", None)  # the page's token is not the shell's business
         with warnings.catch_warnings():
             # The child calls exec at once; nothing of this process's threads runs in it.
             warnings.simplefilter("ignore", DeprecationWarning)
             pid, fd = pty.fork()
-        if pid == 0:  # the child: become the shell
+        if pid == 0:  # the child: become the shell (as the person's user in the container)
             try:
+                runas.drop_in_child(identity)
                 os.chdir(self.cwd)
                 os.execvpe(argv[0], argv, env)
             finally:
@@ -149,10 +155,18 @@ class Terminal:
     def write(self, data: str) -> None:
         if self._closed:
             raise TerminalError("the terminal has ended")
+        import select
+
         raw = str(data or "").encode("utf-8")
         if len(raw) > MAX_INPUT:
             raise TerminalError(f"input over {MAX_INPUT} bytes")
+        deadline = time.monotonic() + 5.0
         while raw:
+            # A shell that reads nothing fills the pty: give up after a few seconds instead of
+            # holding a server thread forever.
+            _, ready, _ = select.select([], [self.fd], [], max(0.0, deadline - time.monotonic()))
+            if not ready:
+                raise TerminalError("the terminal is not reading its input")
             written = os.write(self.fd, raw)
             raw = raw[written:]
 
@@ -204,9 +218,16 @@ class Terminals:
 
     def create(self, project: str, cwd: Path, *, cols: int = 100, rows: int = 30) -> Terminal:
         with self._lock:
-            mine = [t for t in self._items.values() if t.project == project and t.exit_code is None]
-            if len(mine) >= MAX_PER_PROJECT:
+            alive = [t for t in self._items.values() if t.info()["alive"]]
+            if len([t for t in alive if t.project == project]) >= MAX_PER_PROJECT:
                 raise TerminalError(f"a project has at most {MAX_PER_PROJECT} terminals; close one first")
+            if len(alive) >= MAX_TOTAL:
+                raise TerminalError(f"at most {MAX_TOTAL} terminals are open at once; close one first")
+            dead = [t for t in self._items.values() if not t.info()["alive"]]
+            for item in dead:
+                self._items.pop(item.id, None)  # ended shells do not pile up
+        for item in dead:
+            item.close()
         terminal = Terminal(project, cwd, cols=cols, rows=rows)
         with self._lock:
             self._items[terminal.id] = terminal

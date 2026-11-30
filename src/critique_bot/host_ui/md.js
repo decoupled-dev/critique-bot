@@ -164,12 +164,22 @@
     return out;
   }
 
+  // A link a model wrote can carry data out in its address (https://evil/?q=<code>). It shows
+  // the whole address on hover and asks before the browser leaves for another site.
   function link(label, href) {
     if (!/^https?:\/\//i.test(href)) return document.createTextNode(label);  // no javascript:, no file:
     const a = el("a", "", label);
     a.href = href;
+    a.title = href;
     a.target = "_blank";
     a.rel = "noopener noreferrer";
+    a.referrerPolicy = "no-referrer";
+    a.addEventListener("click", (ev) => {
+      let host = "";
+      try { host = new URL(href).host; } catch (err) { ev.preventDefault(); return; }
+      if (host === location.host) return;
+      if (!window.confirm(`Open this address the model wrote?\n\n${href}`)) ev.preventDefault();
+    });
     return a;
   }
 

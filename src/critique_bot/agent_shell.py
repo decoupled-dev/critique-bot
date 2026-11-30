@@ -1753,6 +1753,9 @@ def _private_dir() -> str:
     with _PRIVATE_LOCK:
         if _PRIVATE_DIR is None or not os.path.isdir(_PRIVATE_DIR):
             _PRIVATE_DIR = tempfile.mkdtemp(prefix="crit-shell-")
+            from critique_bot import runas
+
+            runas.share(_PRIVATE_DIR)  # the shell runs as the agents' user in the container
         return _PRIVATE_DIR
 
 
