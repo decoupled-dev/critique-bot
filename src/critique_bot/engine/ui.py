@@ -212,9 +212,17 @@ def _ui_result(result: dict[str, Any]) -> None:
     _ui("bad", _friendly_error(str(result.get("error") or "failed")))
 
 
+#: A reply that is only a JSON object describing a function (a tool the model made up, or a
+#: tool definition copied back): not an answer, and not a call crit could run.
+_TOOL_JSON_RE = re.compile(r'(?s)^\s*(?:```[\w-]*\s*)?[\[{].*"(?:type|name)"\s*:\s*"(?:function|function_call|tool)".*[\]}]?\s*(?:```)?\s*$')
+
+
 def _emit(text: str) -> None:
     visible = _present_text(text)
     if not visible:
+        return
+    if _TOOL_JSON_RE.match(visible) and len(visible) < 20_000:
+        current().note("note", "The model answered with a tool format crit does not know; that reply is not shown.")
         return
     current().assistant(visible)
 

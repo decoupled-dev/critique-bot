@@ -37,6 +37,7 @@ from critique_bot.engine.prompts import _RESPONSES_WIRE, TOOL_FORMAT_TAGS
 from critique_bot.engine.replies import (
     MAX_HAND_BACKS,
     _answer_only,
+    _asks_for_change,
     _asks_user,
     _diffstat,
     _hands_back,
@@ -348,6 +349,11 @@ class _TaskRun(Dispatch, Modes, StopRules):
             self.hooks.ui("note", "Picking up where it left off.")
             self._send_message("RECOVER")
             return None
+        if not self.tools_ran and _asks_for_change(self.task):
+            # The nudges did not help: the model never made a call crit could run. That is not a
+            # finished task (a small model often invents its own tool format).
+            return self._end("FAILED", "the model never made a tool call crit could run, so nothing was done "
+                                       "(a model this small may not follow crit's tool format; try a larger one)")
         return self._finish("COMPLETED")
 
 

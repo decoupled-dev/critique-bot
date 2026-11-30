@@ -769,6 +769,17 @@ class LoopTests(unittest.TestCase):
         self.assertIn("list_files", session.sent[1])
         self.assertEqual(outcome, ["COMPLETED"])
 
+    def test_a_model_that_never_calls_a_tool_fails_the_change_task(self) -> None:
+        # A small model that invents its own tool format: never a call crit can run. The task
+        # did nothing, so it ends FAILED, not COMPLETED.
+        made_up = '```json\n{"output": [{"type": "function", "name": "create_readme", "parameters": {}}]}\n```'
+        session = _Scripted([made_up] * 12)
+        outcome: list[str] = []
+        root = Path(tempfile.mkdtemp())
+        _loop(session, root, "create a readme file with hello world", outcome=outcome, settings={"flow": "plain"})
+        self.assertEqual(outcome, ["FAILED"])
+        self.assertFalse((root / "README.md").exists())
+
     def test_failed_code_is_recorded(self) -> None:
         session = _Scripted(["FAILED", "FAILED: the file was not in the workspace"])
         outcome: list[str] = []
