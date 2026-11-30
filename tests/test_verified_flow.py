@@ -148,6 +148,11 @@ class TaskClassTest(unittest.TestCase):
         self.assertEqual((found.kind, found.source), ("refactor", "model"))
         self.assertEqual(task_class.classify("tidy things", lambda _t: "no idea").source, "unclear")
         self.assertEqual(task_class.classify("tidy things", lambda _t: 1 / 0).source, "unclear")
+        # A model that repeats the list of classes has not chosen one.
+        echo = lambda _t: "Classify this coding task with one word: bugfix (...), feature (...), refactor (...)"  # noqa: E731
+        self.assertEqual(task_class.classify("tidy things", echo).source, "unclear")
+        # "tell ..." with no change asked for is a question: no model call.
+        self.assertEqual(task_class.classify("tell the scope", lambda _t: 1 / 0).kind, "question")
 
     def test_flow_for(self) -> None:
         bug = task_class.classify("fix the crash")
@@ -680,6 +685,20 @@ class EvidenceOutTest(unittest.TestCase):
         final = json.loads(out.getvalue().strip().splitlines()[-1])
         self.assertEqual(final, {"type": "final", "code": "COMPLETED", "changed": ["shop.py"],
                                  "evidence": {"repro": "passes", "checklist": ["repro: ✓"]}})
+
+
+
+class EchoedControlTextTest(unittest.TestCase):
+    def test_a_repeated_state_block_and_repro_lines_are_not_shown(self) -> None:
+        from critique_bot.engine.ui import _present_text
+
+        echoed = ("REPRO: python -m unittest discover -s tests\nEXPECTED: None\n"
+                  "If the repro is not written yet, write it first (test tree or .crit/repro/ only).\n"
+                  "STATE (step 0)\nTask: tell the scope\nRead: none\nChanged: none\nTodos: none\n"
+                  "Last command: none\nNext: tool_call blocks, the answer, COMPLETED, or FAILED/BLOCKED with the reason.\n\n"
+                  "The scope is the payment module.")
+        self.assertEqual(_present_text(echoed), "The scope is the payment module.")
+        self.assertEqual(_present_text("No REPRO here: just words."), "No REPRO here: just words.")
 
 
 if __name__ == "__main__":

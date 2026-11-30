@@ -109,10 +109,10 @@ def classify(task: str, classifier: Classifier | None = None) -> TaskClass:
 
 
 def _kind_in(answer: str) -> str:
-    for kind in KINDS:
-        if re.search(rf"\b{kind}\b", answer):
-            return kind
-    return ""
+    """The one class the answer names; "" when it names none or several (a model that repeats
+    the question's list of classes has not chosen one)."""
+    found = [kind for kind in KINDS if re.search(rf"\b{kind}\b", answer)]
+    return found[0] if len(found) == 1 else ""
 
 
 def normalize_flow(raw: Any) -> str:

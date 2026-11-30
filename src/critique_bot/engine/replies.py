@@ -42,7 +42,7 @@ _EDIT_TASK_RE = re.compile(
 _ANSWER_TASK_RE = re.compile(
     r"(?is)^(?:please\s+|can you\s+|could you\s+|would you\s+)?"
     r"(?:what|why|how|who|when|where|which|explain|describe|summarize|summarise|"
-    r"tell me|define|compare|is|are|does|do|can|could|should|would|what's|whats)\b"
+    r"tell me|tell|define|compare|is|are|does|do|can|could|should|would|what's|whats)\b"
 )
 
 

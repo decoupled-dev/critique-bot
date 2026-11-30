@@ -112,8 +112,19 @@ def _paint(text: str, color: str) -> str:
     return log.paint(text, color, file=sys.stderr)
 
 
+#: crit's own control text that a model may repeat back: the STATE block (to its "Next:" line)
+#: and the verified flow's REPRO / EXPECTED protocol lines. crit parses them from the raw reply;
+#: a person reading the reply does not need them.
+_ECHO_BLOCK_RE = re.compile(r"(?ms)^[ \t]*STATE \(step \d+\)[ \t]*\n.*?^[ \t]*Next:[^\n]*\n?")
+_ECHO_LINE_RE = re.compile(r"(?m)^[ \t]*(?:REPRO|EXPECTED):[^\n]*\n?|^[ \t]*If the repro is not written yet[^\n]*\n?")
+
+
 def _present_text(text: str) -> str:
-    return _hide_tool_markup(text)
+    visible = _hide_tool_markup(text)
+    if "STATE (step" in visible or "REPRO:" in visible or "EXPECTED:" in visible or "If the repro" in visible:
+        visible = _ECHO_LINE_RE.sub("", _ECHO_BLOCK_RE.sub("", visible))
+        visible = re.sub(r"\n{3,}", "\n\n", visible).strip()
+    return visible
 
 
 def _ui(kind: str, message: str) -> None:
