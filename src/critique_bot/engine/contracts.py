@@ -40,7 +40,6 @@ def run_read_only_task(
     answer: AnswerContract,
     role: str,
     max_rounds: int,
-    headed: bool,
 ) -> tuple[int, list[dict[str, str]]]:
     """Run one read-only task (a review) and return (exit code, turns).
 
@@ -105,7 +104,6 @@ def run_read_only_task(
             config,
             home,
             task,
-            headed=headed,
             loop_kwargs={
                 "workspace": home.root,
                 "index_path": home.index_path,

@@ -17,7 +17,7 @@ Items marked **(decision)** wait for a choice listed at the end.
   `docs/README.public.md`, `docs/index.md` and `docs/contributing.md` (`OWNER/REPO`), the
   `gh attestation verify --repo` lines.
 - [ ] **(decision 2) History.** Fresh or published (see scan.md M1, G6, G7).
-- [ ] **(decision 3) Web chat.** Ship, separate package, or leave out.
+- [x] **(decision 3) Web chat.** Left out: removed on 2026-11-30 (decisions.md).
 - [ ] **(decision 5) DCO or CLA.** Keep one paragraph in `CONTRIBUTING.md` "Sign-off".
 
 ## Target: secret/identity scans clean on the published history
@@ -113,7 +113,6 @@ Items marked **(decision)** wait for a choice listed at the end.
 
 - [ ] `PYTHONPATH=src python -m unittest discover -s tests` green; CI green on `main`.
 - [ ] `PYTHONPATH=src python -m critique_bot.eval_harness audit` passes.
-- [ ] `python scripts/check_webchat_removable.py` passes (or the folder is gone, decision 3).
 - [ ] `docs/README.public.md` moved to `README.md`; the old README's rollout material moved
-      into `docs/` (it is the web-chat and GitLab-runner guide).
+      into `docs/` (it is the GitLab-runner guide).
 - [ ] The scans above clean, reviewed by a second person.

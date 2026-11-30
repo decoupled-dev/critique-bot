@@ -12,10 +12,9 @@ files its brief was given (no two helpers get the same file), and runs builds
 and tests only when it is the single helper of its delegate call. Its report
 goes back as the delegate call's result; the coordinator reviews the changes.
 
-Each helper tab lives on its own thread for the whole session: Playwright's
-sync API belongs to the thread that opened it. The tab stays open, but every
-brief starts a fresh chat in it, so a helper never inherits an earlier brief's
-conversation.
+Each helper session lives on its own thread for the whole session. It stays
+open, but every brief starts a fresh chat in it, so a helper never inherits an
+earlier brief's conversation.
 """
 
 from __future__ import annotations
@@ -215,7 +214,7 @@ def _helper_run_class():
                         + "describe the change it needs in your report instead"
                     )
                 return True, ""
-            return False, "not available in a helper tab"
+            return False, "not available in a helper session"
 
         def run(self, first_payload: str) -> str:
             cancel = getattr(self.ctx, "cancel", None)
@@ -236,7 +235,7 @@ class _Job:
 
 
 def _open_tab(pool: "HelperPool") -> tuple[Any, Any, Any]:
-    """A helper tab from ``pool.factory``: (context manager, session, chat)."""
+    """A helper session from ``pool.factory``: (context manager, session, chat)."""
     cm = pool.factory()
     enter = getattr(cm, "__enter__", None)
     session = enter() if callable(enter) else cm
@@ -263,11 +262,11 @@ def _close_tab(cm: Any, index: int) -> None:
             if callable(close):
                 close()
     except Exception as exc:  # noqa: BLE001
-        log.debug(f"closing helper tab {index}: {exc}")
+        log.debug(f"closing helper session {index}: {exc}")
 
 
 class _Slot:
-    """One helper tab on its own thread. It opens the tab on its first brief and keeps it."""
+    """One helper session on its own thread. It opens the session on its first brief and keeps it."""
 
     def __init__(self, index: int, pool: "HelperPool") -> None:
         self.index = index
@@ -276,7 +275,7 @@ class _Slot:
         self.session_cm: Any = None
         self.session: Any = None
         self.chat: Any = None
-        #: Briefs queued or running on this tab.
+        #: Briefs queued or running on this session.
         self.pending = 0
         self.thread = threading.Thread(target=self._loop, name=f"crit-helper-{index}", daemon=True)
         self.thread.start()
@@ -305,8 +304,8 @@ class _Slot:
                     self.chat, job.brief, cancel=job.cancel, progress=job.progress, context=job.context
                 )
                 job.future.set_result(report)
-            except BaseException as exc:  # noqa: BLE001 - reported to the coordinator, the tab is reopened next time
-                log.warn(f"helper tab {self.index} failed: {exc}")
+            except BaseException as exc:  # noqa: BLE001 - reported to the coordinator, the session is reopened next time
+                log.warn(f"helper session {self.index} failed: {exc}")
                 self._close()
                 job.future.set_exception(exc)
             finally:
@@ -316,7 +315,7 @@ class _Slot:
 
 
 class HelperPool:
-    """``size`` helper tabs. :meth:`run` hands each brief to a free tab and waits for all of them."""
+    """``size`` helper sessions. :meth:`run` hands each brief to a free session and waits for all of them."""
 
     def __init__(
         self,
@@ -354,8 +353,8 @@ class HelperPool:
     ) -> Future:
         future: Future = Future()
         with self._lock:
-            # An open, idle tab first (no page load, no instructions to send again),
-            # then a new tab while there is room, then the least busy one.
+            # An open, idle session first (no setup, no instructions to send again),
+            # then a new session while there is room, then the least busy one.
             idle = [slot for slot in self._slots if slot.pending == 0]
             if idle:
                 slot = idle[0]
@@ -403,7 +402,7 @@ class HelperPool:
                         report = Report(brief["name"], "INTERRUPTED", "", seconds=time.monotonic() - started)
                         break
                     continue
-                except Exception as exc:  # noqa: BLE001 - one broken tab does not lose the others
+                except Exception as exc:  # noqa: BLE001 - one broken session does not lose the others
                     report = Report(brief["name"], "FAILED", "", error=str(exc), seconds=time.monotonic() - started)
                     break
             reports.append(report)
@@ -527,12 +526,11 @@ class HelperPool:
 
 
 class InlineHelperPool(HelperPool):
-    """Briefs one after another in one extra tab, on the caller's own thread.
+    """Briefs one after another in one extra session, on the caller's own thread.
 
-    Parallel helper tabs each need their own thread, and a Playwright page belongs to the
-    thread that opened it, so those need the browser's remote debugging. A second tab
-    opened on the coordinator's thread needs nothing: the briefs take turns in it, each
-    in a fresh chat, and the coordinator's chat still sees only their reports.
+    For a provider that cannot run sessions in parallel (``can_parallelize`` False): the
+    briefs take turns in one extra session, each in a fresh chat, and the coordinator's
+    chat still sees only their reports.
     """
 
     def __init__(self, factory: Callable[[], Any], size: int = 1, **kwargs: Any) -> None:
@@ -569,7 +567,7 @@ class InlineHelperPool(HelperPool):
             except KeyboardInterrupt:
                 raise
             except Exception as exc:  # noqa: BLE001 - one failed brief does not lose the others
-                log.warn(f"helper tab failed: {exc}")
+                log.warn(f"helper session failed: {exc}")
                 self.close()
                 reports.append(Report(brief["name"], "FAILED", "", error=str(exc), seconds=time.monotonic() - started))
         return reports
@@ -718,7 +716,7 @@ class SessionHelpers:
 
     The helper pool opens on the first delegate call (``factory`` opens a helper chat) and
     closes with the session. ``inline``: one extra chat on this thread, briefs in turn (a
-    web chat without remote debugging).
+    provider without parallel sessions).
     """
 
     def __init__(
@@ -797,5 +795,5 @@ class SessionHelpers:
             return
         try:
             self.pool.close()
-        except Exception as exc:  # the session is over; a stuck tab must not hang the exit
-            log.debug(f"closing helper tabs failed: {exc}")
+        except Exception as exc:  # the session is over; a stuck session must not hang the exit
+            log.debug(f"closing helper sessions failed: {exc}")

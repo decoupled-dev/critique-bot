@@ -21,7 +21,7 @@ from test_native_tools import TOOLS, _call_chunks, _Server
 
 
 def _config(url: str, model: str = "qwen3.6-27b", **local: object) -> BotConfig:
-    return BotConfig(url=url, selectors=None, model=model, backend="local", local=LocalConfig(**local),
+    return BotConfig(url=url, model=model, backend="local", local=LocalConfig(**local),
                      reply_start_ms=5_000, reply_stall_ms=5_000, reply_max_ms=20_000)
 
 

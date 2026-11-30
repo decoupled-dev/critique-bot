@@ -5,7 +5,6 @@
 #
 # Usage: scripts/setup-crit.sh [--venv DIR] [--config FILE] [--bin-dir DIR]
 #                              [--proxy URL] [--with-index] [--no-path]
-#                              [--skip-browser-check] [--install-deps]
 #                              [--redact-terms "A,B"] [-h|--help]
 #
 # Safe to re-run: every step checks what is already in place.
@@ -29,8 +28,6 @@ Options:
                         http://username:password@10.1.2.3:8080
   --with-index          Also install the [index] extra (tree-sitter parsers)
   --no-path             Do not add the bin folder to PATH in your shell rc file
-  --skip-browser-check  Do not look for Microsoft Edge / Google Chrome
-  --install-deps        Linux: run `playwright install-deps` (may need sudo)
   --redact-terms LIST   Company, customer, or project names to hide from the service,
                         comma-separated (added to redact_terms in config.json).
                         Without it, a new config asks for them when run in a terminal.
@@ -103,8 +100,6 @@ bin_dir=$HOME/.local/bin
 proxy=""
 with_index=0
 no_path=0
-skip_browser=0
-install_deps=0
 redact_terms=""
 redact_terms_given=0
 
@@ -126,8 +121,8 @@ while [ "$#" -gt 0 ]; do
         --proxy=*) proxy=${1#*=}; [ -n "$proxy" ] || die "--proxy needs a value (see --help)"; shift ;;
         --with-index) with_index=1; shift ;;
         --no-path) no_path=1; shift ;;
-        --skip-browser-check) skip_browser=1; shift ;;
-        --install-deps) install_deps=1; shift ;;
+        # Ignored since the web-chat backend was removed; kept so older command lines still work.
+        --skip-browser-check|--install-deps) shift ;;
         --redact-terms) [ "$#" -ge 2 ] || die "--redact-terms needs a value (see --help)"; redact_terms=$2; redact_terms_given=1; shift 2 ;;
         --redact-terms=*) redact_terms=${1#*=}; redact_terms_given=1; shift ;;
         -h|--help) usage; exit 0 ;;
@@ -230,13 +225,13 @@ else
             die "pip is missing in $venv; delete that folder and re-run after fixing the above"
         fi
     fi
-    # [webchat]: the web UI backend (Playwright); [index]: tree-sitter code index.
+    # [index]: tree-sitter code index.
     if [ "$with_index" = 1 ]; then
-        target="${repo}[webchat,index]"
-        say "Installing crit with the [webchat,index] extras (pip install -e)"
+        target="${repo}[index]"
+        say "Installing crit with the [index] extra (pip install -e)"
     else
-        target="${repo}[webchat]"
-        say "Installing crit with the [webchat] extra (pip install -e)"
+        target=$repo
+        say "Installing crit (pip install -e)"
     fi
     # Exact dependency versions (constraints.txt), so nothing unreviewed is installed.
     pins=""
@@ -267,54 +262,7 @@ else
 fi
 [ -x "$venv/bin/crit" ] || die "$venv/bin/crit is missing; the pip install did not finish"
 
-# --- c. Browser ------------------------------------------------------------------
-if [ "$skip_browser" = 1 ]; then
-    say "Skipping browser check (--skip-browser-check)"
-else
-    say "Checking for Microsoft Edge or Google Chrome"
-    browser=""
-    if [ "$os" = "Darwin" ]; then
-        for app in "Microsoft Edge.app" "Google Chrome.app" "Chromium.app"; do
-            for root in /Applications "$HOME/Applications"; do
-                if [ -d "$root/$app" ]; then
-                    browser=$root/$app
-                    break 2
-                fi
-            done
-        done
-    else
-        for b in microsoft-edge-stable microsoft-edge google-chrome google-chrome-stable chromium chromium-browser; do
-            if command -v "$b" >/dev/null 2>&1; then
-                browser=$(command -v "$b")
-                break
-            fi
-        done
-    fi
-    if [ -n "$browser" ]; then
-        info "found $browser"
-    else
-        warn "neither Microsoft Edge nor Google Chrome was found."
-        if [ "$os" = "Darwin" ]; then
-            printf '  Install one: brew install --cask microsoft-edge   (or google-chrome)\n' >&2
-        else
-            printf '  Install Edge: https://www.microsoft.com/edge/download  (package microsoft-edge-stable)\n' >&2
-            printf '  or Chrome:    https://www.google.com/chrome/  (package google-chrome-stable)\n' >&2
-        fi
-    fi
-fi
-if [ "$install_deps" = 1 ]; then
-    if [ "$os" = "Linux" ]; then
-        say "Installing browser system libraries (playwright install-deps)"
-        info "this uses sudo/apt and may ask for your password; if it fails, run as root:"
-        info "  sudo \"$venv_python\" -m playwright install-deps"
-        "$venv_python" -m playwright install-deps \
-            || warn "playwright install-deps failed; run the command above with sudo"
-    else
-        info "--install-deps only applies to Linux; skipped"
-    fi
-fi
-
-# --- d. Config -------------------------------------------------------------------
+# --- c. Config -------------------------------------------------------------------
 say "Preparing config $config"
 config_created=0
 if [ -e "$config" ]; then
@@ -323,7 +271,7 @@ else
     cp -- "$repo/config.example.json" "$config"
     config_created=1
     info "created $config from config.example.json"
-    info "set the url next (crit config, below)"
+    info "point it at your model server next (crit config, below)"
 fi
 if [ "$redact_terms_given" = 0 ] && [ "$config_created" = 1 ] && [ -t 0 ]; then
     printf 'Company, customer, or project names to hide from the service (comma-separated, Enter for none): '
@@ -341,19 +289,6 @@ with open(path, encoding="utf-8") as fh:
     data = json.load(fh)
 if not isinstance(data, dict):
     sys.exit(f"ERROR: {path} is not a JSON object")
-raw = data.get("user_data_dir")
-value = raw.strip() if isinstance(raw, str) else ""
-if value.lower() in ("system", "default"):
-    print(f"    user_data_dir is {value!r} (dedicated Edge profile); left as is")
-elif value and os.path.isabs(os.path.expanduser(value)):
-    print(f"    user_data_dir is already absolute: {value}")
-else:
-    base = os.path.dirname(os.path.abspath(path))
-    new = os.path.normpath(os.path.join(base, value or ".edge-profile"))
-    data["user_data_dir"] = new
-    changed = True
-    print(f"    user_data_dir: {raw!r} -> {new!r}")
-
 new_terms = [item.strip() for item in terms_arg.split(",") if item.strip()]
 if new_terms:
     existing = data.get("redact_terms")
@@ -391,7 +326,7 @@ if os.name != "nt":
     os.chmod(path, 0o600)  # the config names internal hosts and, with redact_terms, customers
 PY
 
-# --- e. Wrappers -------------------------------------------------------------------
+# --- d. Wrappers -------------------------------------------------------------------
 say "Writing commands into $bin_dir"
 mkdir -p -- "$bin_dir"
 write_wrapper() {
@@ -419,10 +354,10 @@ write_wrapper() {
     info "wrote $target"
 }
 q_config=$(sh_quote "$config")
-# CRIT_CONFIG (not --config) so subcommands still come first: crit config, crit setup, crit review.
+# CRIT_CONFIG (not --config) so subcommands still come first: crit config, crit review.
 write_wrapper crit "CRIT_CONFIG=$q_config; export CRIT_CONFIG; exec $(sh_quote "$venv/bin/crit") \"\$@\""
 
-# --- f. PATH ------------------------------------------------------------------------
+# --- e. PATH ------------------------------------------------------------------------
 on_path=0
 case ":${PATH:-}:" in
     *":$bin_dir:"*) on_path=1 ;;
@@ -455,7 +390,7 @@ else
     info "open a new terminal, or run: source \"$rc_file\""
 fi
 
-# --- g. Verify ----------------------------------------------------------------------
+# --- f. Verify ----------------------------------------------------------------------
 say "Checking $bin_dir/crit --help"
 if "$bin_dir/crit" --help >/dev/null; then
     info "OK"
@@ -463,7 +398,7 @@ else
     die "$bin_dir/crit --help failed"
 fi
 
-# --- h. Next steps ------------------------------------------------------------------
+# --- g. Next steps ------------------------------------------------------------------
 q_cfg_show=$(sh_quote "$config")
 say "Done. Next steps:"
 if [ "$on_path" = 0 ] && [ -n "$rc_file" ]; then
@@ -471,8 +406,8 @@ if [ "$on_path" = 0 ] && [ -n "$rc_file" ]; then
 elif [ "$on_path" = 0 ]; then
     info "0. Put $bin_dir on PATH"
 fi
-info "1. Set the url, and any company names to keep out of the conversation (crit uses $q_cfg_show):"
-info "     crit config --url https://ai.example.com/ --redact \"Your Company\" ; crit setup   (or: crit config --backend local)"
+info "1. Point crit at your model server, and set any company names to keep out of the conversation (crit uses $q_cfg_show):"
+info "     crit config --backend local --local-url http://127.0.0.1:8080 --redact \"Your Company\""
 info "2. Check a one-word reply:"
 info "     crit ask --prompt \"Reply with exactly one word: PONG.\""
 info "3. Use crit in any project:"

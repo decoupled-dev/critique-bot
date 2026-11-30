@@ -14,7 +14,6 @@ git clone <this repository> crit && cd crit
 python3 -m venv .venv
 . .venv/bin/activate                     # Windows: .venv\Scripts\activate
 python -m pip install -c constraints.txt -e .            # core
-python -m pip install -c constraints.txt -e ".[webchat]" # optional: the web-chat backend (Playwright)
 python -m pip install -c constraints.txt -e ".[index]"   # optional: tree-sitter parsers
 ```
 
@@ -32,7 +31,6 @@ Before you open a pull request, run:
 ```bash
 PYTHONPATH=src python -m unittest discover -s tests          # all green
 PYTHONPATH=src python -m critique_bot.eval_harness audit     # crit eval audit: every grader is sound
-python scripts/check_webchat_removable.py                    # core crit works without the web chat
 python -W error::SyntaxWarning -m compileall -q -x tests/eval_tasks src scripts tests  # CI lint
 ```
 
@@ -49,11 +47,9 @@ CI runs the same commands on Linux, macOS and Windows (see
    crossing.
 2. **Keep the tools boundary narrow.** Every tool, built-in or not, goes through
    `ToolRegistry`: spec, permission, execute. No engine special cases for one tool.
-3. **The web chat stays removable.** `src/critique_bot/webchat/` is optional. Nothing
-   outside it imports it or Playwright; core crit and its tests must pass with the folder
-   deleted (`scripts/check_webchat_removable.py`, also in CI). A web-chat test inside a core
-   test module carries `@needs_webchat` (`tests/webchat_support.py`). New features are
-   designed for model APIs and never depend on a browser or on parsing a web page.
+3. **Model APIs only.** crit talks to models through an API (an OpenAI-compatible server
+   today). Nothing may drive a browser or parse a web page to reach a model; the web-chat
+   backend was removed on 2026-11-30 (`plan/decisions.md`).
 4. **Local-first and private by default.** Nothing leaves the machine unless config allows
    it. Redaction, the egress policy and secret-file gating apply on every new path. Read
    [`docs/security.md`](docs/security.md) before touching tools, commands or networking.
@@ -99,7 +95,7 @@ server's documentation states, and put that source in `source`. Fields and resol
 
 Local OpenAI-compatible servers need no new backend: use a server preset. A genuinely
 new backend implements `ChatProvider` / `ChatSession` from `model_api` and registers itself
-with `model_api.register_backend(name, factory)`, the way `critique_bot/webchat/` does.
+behind `model_api.open_provider`.
 It lives in the models layer, is imported by nothing above it, and is an optional extra if
 it needs a dependency. Cloud providers are planned for Stage 11
 ([`plan/11-cloud-providers.md`](plan/11-cloud-providers.md)).

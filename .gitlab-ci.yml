@@ -12,15 +12,14 @@
 # Runner PC requirements:
 #   - A project or group runner tagged `crit` (shell executor, not Docker)
 #     so the job sees the same queue directory as the long-running worker.
-#   - Microsoft Edge or Google Chrome, signed in once (`crit worker --headed`
-#     or one-shot `--headed`).
+#   - A model server the worker can reach (config.json "url").
 #   - Worker already running as user crit:
 #     packaging/crit-worker.service / packaging/worker-start.ps1
 #   - crit on PATH (/usr/bin/crit from the .deb), config.json on a shared path.
 #
 # Security: the worker runs as its OWN OS user (not the runner user). This job
 # runs whatever a branch's .gitlab-ci.yml says, as the runner user; it must not
-# be able to read the worker's browser profile (SSO cookies). The runner user is
+# be able to read the worker's settings (API key) or other jobs. The runner user is
 # only in the worker's queue group: it may write inbox/ and read results/.
 # Register the runner for this project only; see DEPLOY.md "Separate the worker from CI".
 #
@@ -35,10 +34,10 @@
 # CI_JOB_TOKEN cannot create MR notes or inline discussions.
 #
 # Several MRs can trigger this job at once. They enqueue and wait; the
-# worker serializes Edge and applies min_interval_seconds from config.
+# worker runs up to max_parallel_tabs at once and applies min_interval_seconds from config.
 # submit builds diff.patch from the job checkout, loads original file
-# bodies, and enqueues them (one ordered paste, or instructions + files + patch).
-# The worker is chat-only: it pastes that job. See docs/gitlab-ci.md.
+# bodies, and enqueues them (one ordered message, or instructions + files + patch).
+# The worker only talks to the model: it sends that job. See docs/gitlab-ci.md.
 
 workflow:
   rules:

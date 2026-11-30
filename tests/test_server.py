@@ -22,7 +22,7 @@ import openapi_support
 from test_engine import _edit_call, _engine_home, _FakeProvider
 
 from critique_bot import api_client, server
-from critique_bot.config import BotConfig, Selectors
+from critique_bot.config import BotConfig
 from critique_bot.engine import Engine
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -76,8 +76,7 @@ class _ServerCase(unittest.TestCase):
         ):
             item.start()
             self.addCleanup(item.stop)
-        config = BotConfig(url="https://chat.example/", selectors=Selectors(prompt_input="textarea",
-                                                                              assistant_messages=".m"), model="Model")
+        config = BotConfig(url="http://127.0.0.1:9", model="Model")
         self.app = server.CritServer(Engine(config, self.home), port=0)
         self.url = self.app.start()
         self.addCleanup(self.app.close)

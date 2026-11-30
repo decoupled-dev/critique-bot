@@ -121,7 +121,7 @@ USAGE = {
     "resume": (
         "usage: crit resume [<id>|--last] [crit options] [task]\n\n"
         "Continue a logged session of this project (crit sessions lists them; no id: the newest).\n"
-        "A model API session gets its conversation back up to the last complete turn; the web chat\n"
+        "The conversation comes back up to the last complete turn; a session without a message list\n"
         "starts a new chat with a summary of the log. Options and the task are crit's usual ones."
     ),
     "fork": (

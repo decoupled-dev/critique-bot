@@ -9,8 +9,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from critique_bot.model_api import BackendError as BrowserError  # any backend failure
-from critique_bot.config import BotConfig, Selectors
+from critique_bot.model_api import BackendError
+from critique_bot.config import BotConfig
 from critique_bot.model_api import COMPLETION_IDLE, COMPLETION_STOPPED
 from critique_bot.model_api import ChatProvider, ChatSession
 from critique_bot.queue import FileQueue, Job
@@ -19,9 +19,8 @@ from critique_bot.worker import _execute_job, _JobWatchdog
 
 def _config(queue_dir: str, **overrides: object) -> BotConfig:
     values: dict[str, object] = {
-        "url": "https://chat.example/",
-        "selectors": Selectors(prompt_input="textarea", assistant_messages=".a"),
-        "model": "GPT-5.1",
+        "url": "http://127.0.0.1:9",
+        "model": "qwen-test",
         "queue_dir": queue_dir,
         "min_interval_seconds": 0,
         "interval_jitter_seconds": 0,
@@ -151,17 +150,17 @@ class CompletionMetadataTests(_Case):
 class AttemptCeilingTests(_Case):
     def test_browser_errors_stop_requeuing_at_the_ceiling(self) -> None:
         config = _config(str(self.root), max_attempts=2)
-        provider = _Provider(BrowserError("edge gone"))
+        provider = _Provider(BackendError("edge gone"))
 
         job = self.claim()
-        with self.assertRaises(BrowserError):
+        with self.assertRaises(BackendError):
             _execute_job(provider, config, self.queue, job, isolated=False)
         self.assertTrue((self.queue.inbox / f"{job.id}.json").is_file())
 
         again = self.queue.claim()
         assert again is not None
         self.assertEqual(again.attempts, 1)
-        with self.assertRaises(BrowserError):
+        with self.assertRaises(BackendError):
             _execute_job(provider, config, self.queue, again, isolated=False)
 
         # Out of attempts: failed for good instead of cycling forever.

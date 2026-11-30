@@ -18,8 +18,8 @@ reader skips a last line a hard kill cut short.
 
 The projection :func:`history_from_events` rebuilds the message list a model API session
 holds (OpenAI chat format) from the ``assistant_turn`` events' ``wire`` deltas and the
-``compaction`` events; resume and fork are built on it. For a backend without a message
-list (the web chat) :func:`resume_summary` gives the text a new chat starts with.
+``compaction`` events; resume and fork are built on it. For a session without a message
+list :func:`resume_summary` gives the text a new chat starts with.
 
 Engine layer: it imports only core modules.
 """
@@ -449,7 +449,7 @@ class NullLog:
 
 
 def _history(session: Any) -> list[dict[str, Any]] | None:
-    """The session's message list (a model API session's ``history()``), or None (the web chat)."""
+    """The session's message list (a model API session's ``history()``), or None (a session without one)."""
     getter = getattr(session, "history", None)
     if not callable(getter):
         return None

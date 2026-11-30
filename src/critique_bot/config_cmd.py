@@ -5,8 +5,8 @@
 them, for scripts, CI, and IT rollout as much as for people:
 
     crit config --config-file /path/to/crit.json
-    crit config --url https://ai.example.com/ --redact "Acme, Globex"
-    crit config --backend local --local-url http://127.0.0.1:8080 --model qwen2.5-coder-14b
+    crit config --local-url http://127.0.0.1:8080 --model qwen2.5-coder-14b
+    crit config --redact "Acme, Globex"
 
 With a config file (``config_file``, ``CRIT_CONFIG_FILE``, or the system location), the
 keys it sets are layered under the user's own (see ``config.merge_company``); the locked ones
@@ -33,29 +33,21 @@ from critique_bot import egress, env_names, log, redaction
 from critique_bot.config import (
     COMPANY_CONFIG_KEY,
     USER_PREF_KEYS,
-    BACKEND_BROWSER,
     BACKEND_LOCAL,
     DEFAULT_LOCAL_URL,
     ENV_GITLAB_TOKENS,
     ENV_JIRA_EMAIL,
     ENV_JIRA_TOKENS,
-    ENV_PROXY_PASSWORDS,
-    ENV_PROXY_USER,
-    ENV_SITE_PASSWORDS,
-    ENV_SITE_USER,
     ENV_JIRA_URL,
     ENV_LOCAL_KEY,
     ENV_CONFIG,
     PLACEHOLDER_MODEL,
-    SELECTOR_KEYS,
-    STARTER_SELECTORS,
     ConfigError,
     _api_key_in,
     _host_list,
     _local_url,
     backend_kind,
     clean_gitlab_url,
-    clean_https_url,
     check_company_file,
     company_summary,
     find_company_settings,
@@ -74,8 +66,7 @@ CONFIG_FILE_NAME = "config.json"
 #: Told when a command needs settings and cannot ask (no terminal).
 NOT_SET_UP = (
     "crit is not set up yet. Run crit in a terminal to answer the setup questions, or set it up in one line: "
-    "crit config --url https://ai.example.com/ --selector prompt_input=CSS --selector assistant_messages=CSS (Web UI), "
-    "or crit config --backend local --local-url http://IP:PORT (local model), "
+    "crit config --local-url http://IP:PORT (the model server), "
     "or crit config --config-file /path/to/crit.json. See the settings with: crit config"
 )
 
@@ -218,33 +209,18 @@ def describe(location: ConfigLocation) -> list[str]:
     except ConfigError:
         backend = str(data.get("backend"))
     url = str(data.get("url") or "")
-    if backend == BACKEND_LOCAL:
-        lines.append("Model runs in: a model server (backend local)" + mark("backend"))
-        lines.append(f"Server address: {url or DEFAULT_LOCAL_URL}" + mark("url"))
-        has_key = bool(os.environ.get(ENV_LOCAL_KEY, "").strip() or user_api_key() or _api_key_in(own))
-        lines.append(f"API key: {'set' if has_key else 'not set'}")
-    else:
-        lines.append("Model runs in: a web page in the browser (backend browser)" + mark("backend"))
-        lines.append(f"url: {url or 'not set (crit config --url https://ai.example.com/)'}" + mark("url"))
-        selectors = data.get("selectors") if isinstance(data.get("selectors"), dict) else {}
-        if not selectors.get("prompt_input"):
-            lines.append("Page elements: not set (run crit setup to point at the message box)")
-        elif selectors == STARTER_SELECTORS:
-            lines.append("Page elements: starter guesses (run crit setup to point at the real ones)")
-        else:
-            lines.append("Page elements: set" + mark("selectors.prompt_input"))
+    if backend != BACKEND_LOCAL:
+        lines.append(f"Model runs in: {backend} (not supported; run crit configure)" + mark("backend"))
+    lines.append(f"Model server: {url or DEFAULT_LOCAL_URL}" + mark("url"))
+    has_key = bool(os.environ.get(ENV_LOCAL_KEY, "").strip() or user_api_key() or _api_key_in(own))
+    lines.append(f"API key: {'set' if has_key else 'not set'}")
     model = str(data.get("model") or "")
-    lines.append(f"Model: {model or ('the first one the server lists' if backend == BACKEND_LOCAL else 'the default')}" + mark("model"))
+    lines.append(f"Model: {model or 'the first one the server lists'}" + mark("model"))
     mode = str(data.get("egress") or egress.STRICT).lower()
-    page = str(data.get("page_network") or egress.OPEN).lower()
     if mode == egress.OPEN:
-        lines.append("Network: open (the page and builds reach what they need)" + mark("egress"))
+        lines.append("Network: open (builds reach what they need)" + mark("egress"))
     else:
-        lines.append("Network: strict (crit contacts only the url's site and the allowed sites)" + mark("egress"))
-        if page == egress.STRICT:
-            lines.append("Page network: strict (the page reaches only the url's site and the allowed sites)" + mark("page_network"))
-        else:
-            lines.append("Page network: open (the page loads its own sites); crit's own traffic: strict" + mark("page_network"))
+        lines.append("Network: strict (crit contacts only the model server and the allowed sites)" + mark("egress"))
     hosts = data.get("allowed_hosts") if isinstance(data.get("allowed_hosts"), list) else []
     lines.append(f"Allowed sites: {', '.join(str(h) for h in hosts) if hosts else 'none'}" + mark("allowed_hosts"))
     terms = data.get("redact_terms") if isinstance(data.get("redact_terms"), list) else []
@@ -266,16 +242,6 @@ def describe(location: ConfigLocation) -> list[str]:
         email = jira.get("email") or os.environ.get(ENV_JIRA_EMAIL, "")
         lines.append("Jira token: " + ("set" if _secret_set("jira", "token", ENV_JIRA_TOKENS) else "not set (crit config --jira-token)")
                      + (f", email {email} (Jira Cloud)" if email else ""))
-    proxy_user = os.environ.get(ENV_PROXY_USER, "").strip() or _user_setting("proxy_login", "username")
-    if proxy_user or _secret_set("proxy_login", "password", ENV_PROXY_PASSWORDS):
-        lines.append(f"Proxy sign-in: {proxy_user or 'no username (crit config --proxy-user)'}, password "
-                     + ("set" if _secret_set("proxy_login", "password", ENV_PROXY_PASSWORDS) else "not set (crit config --proxy-password)"))
-    site_user = os.environ.get(ENV_SITE_USER, "").strip() or _user_setting("site_login", "username")
-    if site_user or _secret_set("site_login", "password", ENV_SITE_PASSWORDS):
-        host = _user_setting("site_login", "host")
-        lines.append(f"Site sign-in: {site_user or 'no username (crit config --site-user)'}, password "
-                     + ("set" if _secret_set("site_login", "password", ENV_SITE_PASSWORDS) else "not set (crit config --site-password)")
-                     + (f", for {host}" if host else ", for the url's host"))
     return lines
 
 
@@ -424,12 +390,11 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=(
             "examples:\n"
             "  crit config --config-file /path/to/crit.json\n"
-            "  crit config --url https://ai.example.com/ --redact \"Acme, Globex\"\n"
-            "  crit config --backend local --local-url http://127.0.0.1:8080 --model qwen2.5-coder-14b\n"
-            "  crit config --selector prompt_input=textarea --selector send_button=\n"
+            "  crit config --local-url http://127.0.0.1:8080 --model qwen2.5-coder-14b\n"
+            "  crit config --redact \"Acme, Globex\"\n"
             "  crit config --api-key            (asks for the model server's key)\n"
             "  crit config --check\n"
-            "  crit config --allow-host static.example.net\n"
+            "  crit config --allow-host gpu-box.lan\n"
             "  crit config --gitlab-url https://gitlab.example.com"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -437,10 +402,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--config", help="change this file instead of the one crit would use")
     parser.add_argument("--repo-dir", default=".", help=argparse.SUPPRESS)
     parser.add_argument("--path", action="store_true", help="print the settings file's path and stop")
-    parser.add_argument("--config-file", metavar="PATH", help="use this config file (url, page elements, ...); none: stop using one")
-    parser.add_argument("--url", help="the https address of the page crit uses in the browser")
-    parser.add_argument("--backend", choices=(BACKEND_BROWSER, BACKEND_LOCAL), help="browser: a web page; local: a model server")
-    parser.add_argument("--local-url", help=f"the model server's address, ip:port or http://host:port (default {DEFAULT_LOCAL_URL})")
+    parser.add_argument("--config-file", metavar="PATH", help="use this config file (model server, network, ...); none: stop using one")
+    parser.add_argument("--backend", choices=(BACKEND_LOCAL,), help="local: a model server (the only backend)")
+    parser.add_argument(
+        "--local-url", "--url", dest="local_url",
+        help=f"the model server's address, ip:port or http://host:port (default {DEFAULT_LOCAL_URL})",
+    )
     parser.add_argument("--model", help="the model's name (empty: the default)")
     parser.add_argument(
         "--api-key", nargs="?", const=_ASK_KEY, metavar="KEY",
@@ -452,16 +419,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="the model server your saved API key is for (default: the url in your user settings). "
         "A project config or --config that names another server does not get the key",
     )
-    parser.add_argument("--allow-host", action="append", default=[], metavar="HOST", help="a site the page may reach (repeatable)")
+    parser.add_argument("--allow-host", action="append", default=[], metavar="HOST", help="a site crit may reach, such as a model server on another machine (repeatable)")
     parser.add_argument("--remove-host", action="append", default=[], metavar="HOST", help="stop allowing a site (repeatable)")
     parser.add_argument("--redact", action="append", default=[], metavar="NAME", help="names to hide, comma-separated or repeated")
     parser.add_argument("--unredact", action="append", default=[], metavar="NAME", help="stop hiding a name (repeatable)")
     parser.add_argument("--pii", choices=("on", "off"), help="hide personal data (emails, phone numbers, ...): on (default) or off")
-    parser.add_argument("--egress", choices=egress.MODES, help="strict (default): only the url's site and allowed sites; open: no limit")
-    parser.add_argument(
-        "--page-network", choices=egress.MODES,
-        help="open (default): the page loads its own sites, as for a person; strict: the page too reaches only the allowed sites",
-    )
+    parser.add_argument("--egress", choices=egress.MODES, help="strict (default): only the model server and allowed sites; open: no limit")
     parser.add_argument("--theme", metavar="ID", help="the terminal style (for you, in every project)")
     parser.add_argument("--gitlab-url", metavar="URL", help="your GitLab's https address (empty to remove)")
     parser.add_argument(
@@ -477,32 +440,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="your Jira personal access token (Server/Data Center) or API token (Cloud, with --jira-email), "
         "kept in your user settings; crit only reads issues. No value asks for it; none removes it",
     )
-    parser.add_argument(
-        "--proxy-user", metavar="NAME",
-        help="your username for the company proxy (the \"proxy\" sign-in box Edge shows), kept in your user "
-        "settings; none removes it. CRIT_PROXY_USER overrides it",
-    )
-    parser.add_argument(
-        "--proxy-password", nargs="?", const=_ASK_KEY, metavar="PASSWORD",
-        help="the password for --proxy-user, kept in your user settings and given only to the proxy. No value asks "
-        "for it; - reads stdin; none removes it. CRIT_PROXY_PASSWORD overrides it",
-    )
-    parser.add_argument(
-        "--site-user", metavar="NAME",
-        help="your username for the chat site's own sign-in (a Windows/HTTP sign-in box; on Windows the "
-        "signed-in account answers it), kept in your user settings; none removes it. CRIT_SITE_USER overrides it",
-    )
-    parser.add_argument(
-        "--site-password", nargs="?", const=_ASK_KEY, metavar="PASSWORD",
-        help="the password for --site-user, kept in your user settings and given only to the chat site's host. "
-        "No value asks for it; - reads stdin; none removes it. CRIT_SITE_PASSWORD overrides it",
-    )
-    parser.add_argument(
-        "--site-login-host", metavar="HOST",
-        help="the host that asks for that sign-in, when it is not the chat url's own host; none removes it",
-    )
-    parser.add_argument("--selector", action="append", default=[], metavar="KEY=CSS", help=f"a page element ({', '.join(SELECTOR_KEYS)}); KEY= clears an optional one")
-    parser.add_argument("--check", action="store_true", help="check that the model server (or the page's site) answers")
+    parser.add_argument("--check", action="store_true", help="check that the model server answers")
     parser.add_argument("--reset", action="store_true", help="remove the settings file (asks first; --yes without a terminal)")
     parser.add_argument("--yes", "-y", action="store_true", help="with --reset: do not ask")
     return parser
@@ -512,13 +450,12 @@ def _changes_requested(args: argparse.Namespace) -> bool:
     return any(
         value not in (None, [], False)
         for value in (
-            args.url, args.backend, args.local_url, args.model, args.allow_host, args.remove_host,
-            args.redact, args.unredact, args.pii, args.egress, args.gitlab_url, args.selector,
-            args.config_file, args.page_network, args.theme, getattr(args, "api_key", None),
+            args.backend, args.local_url, args.model, args.allow_host, args.remove_host,
+            args.redact, args.unredact, args.pii, args.egress, args.gitlab_url,
+            args.config_file, args.theme, getattr(args, "api_key", None),
             getattr(args, "api_key_url", None),
             getattr(args, "gitlab_token", None), getattr(args, "jira_url", None), getattr(args, "jira_email", None),
-            getattr(args, "jira_token", None), getattr(args, "site_user", None), getattr(args, "site_password", None),
-            getattr(args, "site_login_host", None), getattr(args, "proxy_user", None), getattr(args, "proxy_password", None),
+            getattr(args, "jira_token", None),
         )
     )
 
@@ -539,13 +476,6 @@ def apply_changes(data: dict, args: argparse.Namespace) -> list[str]:
             settings = check_company_file(args.config_file)
             data[COMPANY_CONFIG_KEY] = settings.path
             done.append(f"config file set to {settings.path}")
-    if args.page_network:
-        data["page_network"] = args.page_network
-        done.append(
-            "page network set to open (the page loads its own sites)"
-            if args.page_network == egress.OPEN
-            else "page network set to strict (the page reaches only the url's site and allowed sites)"
-        )
     if args.backend:
         before = data.get("backend")
         data["backend"] = args.backend
@@ -557,14 +487,7 @@ def apply_changes(data: dict, args: argparse.Namespace) -> list[str]:
                 current = ""
             data["url"] = current or DEFAULT_LOCAL_URL
         if before != args.backend:
-            done.append("the model now runs " + ("in a model server" if args.backend == BACKEND_LOCAL else "in a web page in the browser"))
-    if args.url is not None:
-        if args.backend == BACKEND_LOCAL:
-            raise ConfigError("--url is the page's address; for a model server use --local-url")
-        url = clean_https_url(args.url, "url")
-        data["url"] = url
-        data["backend"] = BACKEND_BROWSER
-        done.append(f"url set to {url} (the only site crit sends prompts to)")
+            done.append("the model now runs in a model server")
     hosts = list(_host_list(data.get("allowed_hosts")))
     if args.allow_host:
         new = [host for host in _host_list(args.allow_host) if host not in hosts]
@@ -626,9 +549,9 @@ def apply_changes(data: dict, args: argparse.Namespace) -> list[str]:
     if args.egress:
         data["egress"] = args.egress
         done.append(
-            "network set to strict (only the url's site and allowed sites)"
+            "network set to strict (only the model server and allowed sites)"
             if args.egress == egress.STRICT
-            else "network set to open (no limit on the sites the page and builds reach)"
+            else "network set to open (no limit on the sites builds reach)"
         )
     if args.gitlab_url is not None:
         gitlab = data.get("gitlab") if isinstance(data.get("gitlab"), dict) else {}
@@ -656,25 +579,6 @@ def apply_changes(data: dict, args: argparse.Namespace) -> list[str]:
             data["jira"] = jira
         else:
             data.pop("jira", None)
-    if args.selector:
-        selectors = data.get("selectors") if isinstance(data.get("selectors"), dict) else {}
-        for item in args.selector:
-            key, sep, css = item.partition("=")
-            key = key.strip()
-            if not sep or key not in SELECTOR_KEYS:
-                raise ConfigError(f"--selector takes KEY=CSS with KEY one of {', '.join(SELECTOR_KEYS)}; got {item!r}")
-            css = css.strip()
-            if not css and key in ("prompt_input", "assistant_messages"):
-                raise ConfigError(f"--selector {key} cannot be empty")
-            selectors[key] = css
-        data["selectors"] = selectors
-        done.append(f"{len(args.selector)} page element(s) set")
-    if backend_kind(data.get("backend")) == BACKEND_BROWSER and data.get("url") and not data.get(COMPANY_CONFIG_KEY):
-        selectors = data.get("selectors") if isinstance(data.get("selectors"), dict) else {}
-        if not selectors.get("prompt_input"):
-            data["selectors"] = {**STARTER_SELECTORS, **{k: v for k, v in selectors.items() if v}}
-        if data.get("selectors") == STARTER_SELECTORS:
-            hints.append("Next: run crit setup to point crit at the page's message box and replies.")
     return done + hints
 
 
@@ -691,17 +595,14 @@ def locked_change(data: dict, args: argparse.Namespace) -> str | None:
     _merged, locked = merge_company(company.data, data)
     cfg = company.data
     flags: list[tuple[str, bool]] = [
-        ("--url", args.url is not None and "url" in locked),
         ("--local-url", args.local_url is not None and "url" in locked),
         ("--backend", bool(args.backend) and "backend" in locked),
         ("--allow-host", bool(args.allow_host) and "allowed_hosts" in locked),
         ("--remove-host", bool(args.remove_host) and "allowed_hosts" in locked),
         ("--pii", bool(args.pii) and "redact_pii" in locked),
         ("--egress", args.egress == egress.OPEN and str(cfg.get("egress") or "").lower() == egress.STRICT),
-        ("--page-network", args.page_network == egress.OPEN and str(cfg.get("page_network") or "").lower() == egress.STRICT),
         ("--gitlab-url", args.gitlab_url is not None and "gitlab.base_url" in locked),
         ("--jira-url", args.jira_url is not None and "jira.base_url" in locked),
-        ("--selector", any(f"selectors.{item.partition('=')[0].strip()}" in locked for item in args.selector)),
     ]
     company_terms = {str(t).casefold() for t in (cfg.get("redact_terms") or [])}
     flags.append(("--unredact", any(name.casefold() in company_terms for name in _split_names(args.unredact))))
@@ -737,8 +638,8 @@ def load_problem(data: dict) -> str | None:
     return None
 
 
-def check(location: ConfigLocation, *, probe_server: Callable | None = None, probe_site: Callable | None = None) -> int:
-    """``crit config --check``: whether the model server (or the page's site) answers. 0 when it does."""
+def check(location: ConfigLocation, *, probe_server: Callable | None = None) -> int:
+    """``crit config --check``: whether the model server answers. 0 when it does."""
     from critique_bot import model_api as local_model
 
     if not location.exists:
@@ -750,12 +651,9 @@ def check(location: ConfigLocation, *, probe_server: Callable | None = None, pro
     except ConfigError as exc:
         print(f"Problem: {exc}", file=sys.stderr)
         return 1
-    if not config.url:
-        print("Nothing to check: no url is set (crit config --url https://ai.example.com/).", file=sys.stderr)
-        return 1
-    probe = (probe_server or local_model.probe_server) if config.is_local else (probe_site or local_model.probe_site)
+    probe = probe_server or local_model.probe_server
     print(f"Checking {config.url} ...")
-    key = config.local.api_key if config.is_local else ""
+    key = config.local.api_key
     result = probe(config.url, key) if key else probe(config.url)
     print(result.line)
     return 0 if result.reachable else 1
@@ -826,9 +724,6 @@ def main(argv: list[str], *, confirm: Callable[[str], bool] = _confirm, is_tty: 
             return code
     for attr, section, key, label in (
         ("gitlab_token", "gitlab", "token", "GitLab token"), ("jira_token", "jira", "token", "Jira token"),
-        ("site_user", "site_login", "username", "site username"), ("site_password", "site_login", "password", "site password"),
-        ("site_login_host", "site_login", "host", "site sign-in host"),
-        ("proxy_user", "proxy_login", "username", "proxy username"), ("proxy_password", "proxy_login", "password", "proxy password"),
     ):
         if getattr(args, attr, None) is not None:
             code = set_user_secret(section, key, getattr(args, attr), label)

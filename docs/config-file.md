@@ -1,76 +1,69 @@
 # The config file (for the people who roll crit out)
 
 This is the option for rolling out one file to many people. People who use crit should not
-have to configure anything: you write one **config file** with the url, the page elements, and
+have to configure anything: you write one **config file** with the model server, the model, and
 the rules, and put it where crit finds it (`CRIT_CONFIG_FILE`, or the system location
 below). crit then asks no first-run questions and carries on (the log file `~/.crit/logs/crit.log` notes `Using <path>`). A person
 can also point at it themselves with `crit config --config-file PATH` (the first-run question
 names that command; at install time, `crit install --config-file PATH` or the installers'
 `CRIT_CONFIG_FILE`). Every other folder the person opens crit in asks
-nothing (the role for a project is picked from its files; the person signs in once).
+nothing (the role for a project is picked from its files).
 
 A starter: [`config-file.example.json`](../config-file.example.json). The .deb also installs
-it at `/usr/share/crit/examples/`. Copy it, set the `url`, check the selectors once
-(see [Finding the selectors once](#finding-the-selectors-once)), and share that one file:
+it at `/usr/share/crit/examples/`. Copy it, set the `url` to the team's model server, check it
+once (`crit config --check`), and share that one file:
 
 ```json
 {
-  "url": "https://ai.example.com/",
-  "selectors": {
-    "prompt_input": "textarea, div[contenteditable='true'][role='textbox']",
-    "send_button": "button[type='submit'], button[aria-label*='Send' i]",
-    "stop_button": "button[aria-label*='Stop' i]",
-    "assistant_messages": "[data-role='assistant'], .assistant-message"
-  },
+  "backend": "local",
+  "url": "http://llm.example.internal:8080",
   "redact_terms": ["Company Inc", "Customer X", "Project Falcon"],
   "redact_pii": true,
   "egress": "strict",
-  "page_network": "open",
   "allowed_hosts": [],
   "model": "",
   "timeout_ms": 180000,
-  "max_prompt_chars": 120000,
-  "max_file_chars": 32000,
-  "max_files": 80,
+  "max_prompt_chars": 60000,
+  "max_file_chars": 16000,
+  "max_files": 40,
   "gitlab": {
     "base_url": ""
   }
 }
 ```
 
-The selectors there are starter guesses that match many pages; confirm them with `crit setup`.
-Empty values (`"model": ""`, `"base_url": ""`) mean crit's default.
+A server that is not on each person's own PC must also be listed in `allowed_hosts`
+(here `llm.example.internal`). Empty values (`"model": ""`, `"base_url": ""`) mean crit's default.
 
 ## What it holds
 
-It is a JSON object with the same keys as [config.json](config.json.md). Two things are required:
+It is a JSON object with the same keys as [config.json](config.json.md). One thing is required:
 
 | Key | Required | What |
 | --- | --- | --- |
-| `url` | always | the https address of the page crit uses (for `backend: local`, the model server) |
-| `selectors.prompt_input` | `backend: browser` (the default) | the message box |
-| `selectors.assistant_messages` | `backend: browser` | where replies appear |
+| `url` | always | the model server's address |
 
-A file without them is refused, and crit stops with one line naming what is missing:
+A file without it is refused, and crit stops with one line naming what is missing:
 
 ```
-/srv/team/crit.json is missing: url, selectors.prompt_input
+/srv/team/crit.json is missing: url
 ```
+
+A file written for the removed web-page backend (`backend: browser`, or `selectors`) is refused
+the same way, with a line saying how to switch it to a model server.
 
 Everything else is optional; a key you leave out keeps crit's default:
 
 | Key | Default | Notes |
 | --- | --- | --- |
-| `selectors.send_button`, `stop_button`, `continue_button`, model picker keys | empty | see [config.json.md](config.json.md#selectors-object-required-for-browser) |
-| `allowed_hosts` | `[]` | other hosts the page may reach (sign-in, file hosts) |
+| `allowed_hosts` | `[]` | model server hosts besides this PC |
 | `egress` | `"strict"` | crit's own traffic: only the url's host and `allowed_hosts` |
-| `page_network` | `"open"` | `"strict"`: the page too reaches only those hosts |
 | `redact_terms` | `[]` | company, customer, project names to hide |
 | `redact_pii` | `true` | hide emails, phone numbers, card numbers, national IDs |
-| `backend`, `local` | `browser` | `local`: a model server (llama.cpp, LM Studio, vLLM) |
+| `backend`, `local` | `local` | the model server's settings (llama.cpp, LM Studio, vLLM) |
 | `gitlab.base_url` | none | your GitLab, for reviews and git access |
 | `jira.base_url` | none | your Jira, read-only (issues for tasks and reviews) |
-| `model`, `timeout_ms`, `idle_ms`, `max_files`, other limits | built-in | see config.json.md |
+| `model`, `timeout_ms`, `max_files`, other limits | built-in | see config.json.md |
 
 JSON has no comments, so the table above is the reference for each key.
 
@@ -83,9 +76,8 @@ crit layers three things: its built-in defaults, then the config file, then the 
 settings (`crit config`). The file decides these, and `crit config` refuses to change them
 ("This is set in the config file <path>; change it there.", exit 2):
 
-- `url`, `backend`, `local`, `cdp_url`, `allowed_hosts`, `redact_pii`, `gitlab.base_url`, `jira.base_url`;
-- each selector the file sets (one it leaves out stays the person's);
-- `egress` and `page_network`: a person may tighten `"open"` to `"strict"`, never loosen;
+- `url`, `backend`, `local`, `allowed_hosts`, `redact_pii`, `gitlab.base_url`, `jira.base_url`;
+- `egress`: a person may tighten `"open"` to `"strict"`, never loosen;
   `CRIT_EGRESS=open` does not loosen the file's `"strict"` either.
 - `redact_terms`: the person may add names, never remove the file's.
 - Tokens (`gitlab.token`, `jira.token`, `local.api_key`) are never read from the file: each person sets their
@@ -99,7 +91,7 @@ locked key.
 
 ```
 Config file: /srv/team/crit.json
-url: https://ai.example.com/ (config file, locked)
+url: http://llm.example.internal:8080 (config file, locked)
 ...
 ```
 
@@ -119,10 +111,9 @@ With 2 or 3 the first run asks nothing and goes on (the log file notes `Using <p
 Paths may be UNC (`\\server\share\crit.json`; kept as given) or `C:\...`; quotes from a
 pasted "Copy as path" are removed.
 
-Personal things never come from this file: a `user_data_dir` in it (the browser profile with
-the person's sign-in) is ignored with a log line, and so is a `local.api_key` (a local model
-server's API key comes only from the person's own `~/.crit/config.json` or `CRIT_API_KEY`). The profile is `~/.crit/browser-profile`
-unless the person sets their own.
+Personal things never come from this file: a `local.api_key` in it is ignored with a log line
+(the model server's API key comes only from the person's own `~/.crit/config.json` or
+`CRIT_API_KEY`).
 
 ## Deployment
 
@@ -140,16 +131,6 @@ unless the person sets their own.
 The downloaded program installs itself the first time it runs (no question;
 `CRIT_NO_AUTO_INSTALL=1` turns that off), so a double-click on `crit.exe` installs,
 asks for the config file, and explains how to start crit in a project folder.
-
-## Finding the selectors once
-
-On one PC, without a config file:
-
-1. `crit config --url https://ai.example.com/`
-2. `crit setup`: a local page opens a browser window; click the message box, the send
-   button, the stop button, and a reply. The live test sends one message.
-3. Copy `url`, `selectors`, and `allowed_hosts` from that user config
-   (`crit config --path`) into the config file.
 
 ## Updates
 

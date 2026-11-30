@@ -80,7 +80,7 @@ class EngineOwnsHistoryTest(unittest.TestCase):
 
 
 def _local_config(model: str = "qwen-test") -> BotConfig:
-    return BotConfig(url="http://127.0.0.1:9", selectors=None, model=model, backend="local", local=LocalConfig(),
+    return BotConfig(url="http://127.0.0.1:9", model=model, backend="local", local=LocalConfig(),
                      reply_start_ms=5_000, reply_stall_ms=5_000, reply_max_ms=20_000)
 
 
@@ -95,11 +95,6 @@ class ProfileSettingsTest(unittest.TestCase):
         self.assertEqual(merged["shell_timeout_s"], 120)  # the settings file wins
         self.assertEqual(merged["edit_format"], "apply_patch")
         self.assertIs(merged["masking_penalty"], True)
-
-    def test_the_web_chat_has_no_profile_values(self) -> None:
-        config = BotConfig(url="https://chat.example/", selectors=None)
-        with mock.patch("critique_bot.model_api.context_tokens", return_value=None):
-            self.assertEqual(engine_setup._loop_settings(config, {"a": 1}), {"a": 1})
 
     def test_apply_patch_is_offered_only_for_patch_models(self) -> None:
         hidden = engine_setup._tool_setup({"tool_format": "openai"}, helpers=0, web=False)
@@ -239,14 +234,14 @@ def _engine_home(root: Path):
 
     with mock.patch("critique_bot.project_home.rebuild_index", return_value=IndexStats(files=0, symbols=0)):
         home = init_bot_home(root)
-    home.settings.update({"tool_format": "tags", "helper_sessions": 0, "environment_snapshot": False})
+    # "plain": no task-class question, which would take a reply from the shared script.
+    home.settings.update({"tool_format": "tags", "helper_sessions": 0, "environment_snapshot": False, "flow": "plain"})
     return home
 
 
 class EngineApiTest(unittest.TestCase):
     def setUp(self) -> None:
-        from critique_bot.config import Selectors
-
+        
         self.tmp = tempfile.TemporaryDirectory()
         # Cleanups run last-in first-out: the folder goes only after the engine has closed
         # (its sessions' threads may still be writing memory and logs into it).
@@ -254,9 +249,7 @@ class EngineApiTest(unittest.TestCase):
         self.root = Path(self.tmp.name)
         (self.root / "note.txt").write_text("one\n", encoding="utf-8")
         self.home = _engine_home(self.root)
-        self.config = BotConfig(url="https://chat.example/", selectors=Selectors(prompt_input="textarea",
-                                                                                   assistant_messages=".m"),
-                                model="Model")
+        self.config = BotConfig(url="http://127.0.0.1:9", model="Model")
         self.provider = _FakeProvider([])
         patches = [
             mock.patch("critique_bot.model_api.open_provider", lambda *_a, **_k: self.provider),

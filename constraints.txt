@@ -1,9 +1,6 @@
 # Exact versions crit is tested with. The setup scripts install with
 # "pip install -c constraints.txt", so a new release of a dependency (or one
 # of theirs) is never pulled in unreviewed. Update deliberately: bump, test, commit.
-playwright==1.63.0
-pyee==13.0.1
-greenlet==3.5.6
 rich==15.0.0
 pygments==2.21.0
 markdown-it-py==4.2.0

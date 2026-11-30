@@ -22,14 +22,9 @@ Line continuation: bash uses `\`, PowerShell uses `` ` ``.
 
 | Command | Meaning |
 | --- | --- |
-| `crit setup --config PATH` | Local setup page on `127.0.0.1`; click elements in the chat UI to fill `selectors` |
 | `crit queue-status --config PATH` | Worker liveness, waiting/processing jobs, recent results |
 | `crit doctor sandbox` | Can the agent's commands run in the OS sandbox here? Probes bubblewrap / sandbox-exec, runs four escape checks, and prints the fix when it cannot |
 | `crit audit [--session ID] [--since 2h] [--kind command] [--json]` | What crit did: commands, file writes, network requests, permission decisions, taint (`~/.crit/logs/audit.jsonl`) |
-
-**setup** serves a page with the standard library (no extra dependencies) and drives a real Edge window next to it. Click the prompt box, send button, a reply, and the stop button; it ranks candidate CSS selectors, writes them to your config, and can run a test prompt before you leave.
-
-Flags: `--config` (required; the file must already exist, copy an example first), `--port` (default `8765`; `0` picks a free one), `--no-open` to print the URL instead of launching your browser, `--logs`.
 
 **queue-status** exits non-zero when no worker heartbeat is fresh, so it doubles as a health check. Flags: `--config` (required), `--recent N` for how many finished jobs to list (default 10), `--json`, `--logs`.
 
@@ -39,19 +34,19 @@ Flags: `--config` (required; the file must already exist, copy an example first)
 
 | Command | Where | Meaning |
 | --- | --- | --- |
-| `crit worker --config PATH` | Runner PC, always on | One worker process; pulls jobs from `queue_dir` (one signed-in Edge) |
+| `crit worker --config PATH` | Runner PC, always on | One worker process; pulls jobs from `queue_dir` and is the only process that talks to the model server |
 | `crit submit --config PATH` | GitLab job | Build diff + file context from the checkout, enqueue, wait, write `{output-dir}/review.md` |
 | `crit gitlab-post --review-file out/review.md --patch-file diff.patch` | GitLab job | Post inline comments + summary on the MR |
 
-Worker flags: `--config` (required), `--headed`, `--cdp-url`, `--model`, `--logs` (default **on**).
+Worker flags: `--config` (required), `--model`, `--logs` (default **on**).
 
-Submit uses the same prompt/file flags as a one-shot review (`--patch-file`, `--file`, `--mode`, `--output-dir`, …). Extra: `--wait-timeout SEC` (default 1800), `--label NAME` (optional; default is GitLab MR IID, CI job id, or `local`). `--headed` is ignored. `--mode chat` is rejected. In GitLab CI, omit `--patch-file` so submit builds `diff.patch` from the job checkout and always loads changed file bodies. Small reviews stay one paste (instructions, then HEAD files, then the patch, in that order). If that would exceed `max_prompt_chars`, the worker sends **instructions first**, then each HEAD file (ACK means the file is kept for the review, not ignored), then the patch last. Markdown/RST skipped. `--include-changed-files` is always on in review mode; `--repo-dir` does the same against a local clone.
+Submit uses the same prompt/file flags as a one-shot review (`--patch-file`, `--file`, `--mode`, `--output-dir`, …). Extra: `--wait-timeout SEC` (default 1800), `--label NAME` (optional; default is GitLab MR IID, CI job id, or `local`). `--mode chat` is rejected. In GitLab CI, omit `--patch-file` so submit builds `diff.patch` from the job checkout and always loads changed file bodies. Small reviews stay one message (instructions, then HEAD files, then the patch, in that order). If that would exceed `max_prompt_chars`, the worker sends **instructions first**, then each HEAD file (ACK means the file is kept for the review, not ignored), then the patch last. Markdown/RST skipped. `--include-changed-files` is always on in review mode; `--repo-dir` does the same against a local clone.
 
 Each submit creates its own job id and **only waits for that id**. The worker does not match by MR: it claims the oldest inbox file (FIFO, one at a time). GitLab env (`CI_MERGE_REQUEST_IID`, `CI_PROJECT_PATH`, …) is stored on the job as `meta` and in the filename, e.g. `1735689600123-group-app-mr42-a1b2c3d4.json`.
 
 If the worker is not running, submit exits immediately with an error. Config: `queue_dir`, `max_parallel_tabs` (default 1), `min_interval_seconds` (default 30), `interval_jitter_seconds` (default 5). Env: `CRIT_QUEUE_DIR`, `CRIT_MAX_PARALLEL_TABS`.
 
-A job that fails is retried until it has been attempted `max_attempts` times (default 3), then marked failed so a broken browser session cannot spin the queue. Each job also gets a wall-clock limit (`job_timeout_seconds`, default derived from the reply timeouts); the worker fails it rather than hanging. Old result folders are pruned to the newest `result_retention` (default 200). Jobs still in flight when the worker stops are requeued so the next worker picks them up.
+A job that fails is retried until it has been attempted `max_attempts` times (default 3), then marked failed so a model server that stays down cannot spin the queue. Each job also gets a wall-clock limit (`job_timeout_seconds`, default derived from the reply timeouts); the worker fails it rather than hanging. Old result folders are pruned to the newest `result_retention` (default 200). Jobs still in flight when the worker stops are requeued so the next worker picks them up.
 
 **gitlab-post** takes the review that submit wrote and posts it. It strips the machine-readable JSON block from the summary, and with `--patch-file` it turns the review's file/line findings into inline comments on the diff. Flags: `--review-file` (required), `--patch-file`, `--api-url`, `--project-id`, `--mr-iid`, `--logs` (default **on**). Everything else is read from GitLab CI env. It exits non-zero if the summary could not be posted, so a silent token failure does not pass as a green job.
 
@@ -70,7 +65,7 @@ crit review --quick --patch-file diff.patch # one-shot review: one message, no t
 git diff | crit review                      # review from stdin
 crit ask --prompt "Summarize this" notes.txt   # one-shot (alias: crit general)
 crit chat                                   # interactive conversation
-crit setup | worker | submit | queue-status | gitlab-post
+crit worker | submit | queue-status | gitlab-post
 ```
 
 `review`, `ask`, and `chat` use the `config.json` that `crit` stored for the project when `--config` is not given. A task that starts with a mode word must be quoted (`crit "review the auth code"`); unquoted, `review` is read as the mode.
@@ -88,7 +83,7 @@ crit setup | worker | submit | queue-status | gitlab-post
 
 `--mode review` cannot be combined with `--prompt` / `--prompt-file`. `--prompt-template` is review-only. `--prompt` and `--prompt-file` cannot be used together.
 
-Chat mode is headless when an Edge profile already exists. A missing profile opens the window so you can sign in, then closes it and continues headless. Pass `--headed` to show the window anyway. While a reply is coming, the spinner says `Thinking...`.
+While a reply is coming, the spinner says `Thinking...`.
 
 ### Placeholders
 
@@ -102,7 +97,7 @@ In **general** and **chat**, if the prompt contains `{files}` or `{patch}`, thos
 
 | Flag | Modes | Meaning |
 | --- | --- | --- |
-| `--config PATH` | all | JSON config (optional for `crit`, `review`, `ask`, and `chat`; see [Agent](#agent-crit)). See [`config.example.json`](config.example.json), or [`config.local.example.json`](config.local.example.json) for a model served on this PC (`backend: local`). |
+| `--config PATH` | all | JSON config (optional for `crit`, `review`, `ask`, and `chat`; see [Agent](#agent-crit)). See [`config.example.json`](config.example.json) or [`config.local.example.json`](config.local.example.json). |
 | `--mode {review,general,chat,agent}` | all | Mode, the same as the mode word. Default: `agent`. |
 | `--prompt TEXT` | general, chat, agent | Prompt text. First message in chat; the task in agent. |
 | `--prompt-file PATH` | general, chat, agent | Read prompt text from a file. |
@@ -113,10 +108,8 @@ In **general** and **chat**, if the prompt contains `{files}` or `{patch}`, thos
 | `--repo-dir DIR` | review | Checkout to read changed files from (default: current directory). |
 | `--write-patch PATH` | review | Where to write a generated git diff (default: `diff.patch`). |
 | `--prompt-template PATH` | review | Template with a `{patch}` placeholder. |
-| `--output-dir DIR` | all | Where replies and failure screenshots go. Default: `out`. |
-| `--headed` | all | Show the Edge window. A missing profile does this on its own. Does nothing with `backend: local`. |
-| `--cdp-url URL` | all | Attach to a running Edge, e.g. `http://127.0.0.1:9222`. |
-| `--model NAME` | all | Override the config/env model (visible dropdown label, or the local model's name such as `qwen2.5-coder:14b`). |
+| `--output-dir DIR` | all | Where replies go. Default: `out`. |
+| `--model NAME` | all | Override the config/env model (the name the server lists, such as `qwen2.5-coder:14b`). |
 | `--logs` / `--no-logs` | all | Also print the log lines on stderr (they always go to `~/.crit/logs/crit.log`). Default: off (on for `worker`). A spinner shows while waiting for the assistant. |
 | `--yes` / `--auto` (`crit -y`) | agent | Auto mode: run edits, commands, and web fetches without asking; risky commands still ask. Same as `"permissions": "auto"` in `.crit/settings.json`. |
 | `--plan` | agent | Plan mode: read the code and send a plan; you approve it before anything changes. |
@@ -182,7 +175,6 @@ The script's `crit` always passes `--config`. Without the script, pass `--config
 | `crit "TASK"` | Run that task, then wait for the next one |
 | `crit --yes "TASK"` | Auto mode: no approval prompts except risky commands (also `--auto`, `-y`) |
 | `crit --plan "TASK"` | Plan first; approve the plan, then crit carries it out |
-| `crit --headed "TASK"` | Show the browser window |
 | `crit undo` | Restore the files the last task changed. Run again to step back further |
 | `crit init` | Create `.crit/`, or rebuild the index without replacing settings |
 | `crit --no-memory "TASK"` | No project memory for this run: no hunch at the start, nothing recorded |
@@ -208,7 +200,7 @@ crit undo
 crit init
 ```
 
-The first `crit` in a folder creates `.crit/` (or under `--repo-dir`), shows the text-style screen, and asks you to sign in. It opens the browser only when the profile is not signed in yet. A task run from a subdirectory finds `.crit` by walking upward. A project's old `.bot/` folder is renamed to `.crit/` on first use (when both exist, `.crit` is used). When the project is your home folder itself, its data lives in `~/.crit/projects/home/`.
+The first `crit` in a folder creates `.crit/` (or under `--repo-dir`), and shows the text-style screen. A task run from a subdirectory finds `.crit` by walking upward. A project's old `.bot/` folder is renamed to `.crit/` on first use (when both exist, `.crit` is used). When the project is your home folder itself, its data lives in `~/.crit/projects/home/`.
 
 Inside a session (the `>` prompt):
 
@@ -251,10 +243,6 @@ crit review --quick --patch-file diff.patch --output-dir ./out
 ```
 
 ```bash
-crit review --quick --headed --patch-file diff.patch
-```
-
-```bash
 git diff | crit review --quick
 ```
 
@@ -291,10 +279,6 @@ crit chat
 ```
 
 ```bash
-crit chat --headed
-```
-
-```bash
 crit chat --prompt "Let's go through this file" \
   src/cli.py
 ```
@@ -328,12 +312,6 @@ crit queue-status --config /opt/crit/config.json
 crit gitlab-post --review-file ./out/review.md --patch-file diff.patch
 ```
 
-### Setup
-
-```bash
-crit setup --config config.json
-```
-
 ### Other
 
 ```bash
@@ -351,16 +329,12 @@ crit mcp approve git
 ```
 
 ```bash
-crit review --quick --model "GPT-5.1" --patch-file diff.patch
+crit review --quick --model "qwen2.5-coder-14b" --patch-file diff.patch
 ```
 
 ```bash
-crit review --quick --cdp-url http://127.0.0.1:9222 --patch-file diff.patch
-```
-
-```bash
-export CRIT_MODEL="GPT-5.1"
-export CRIT_URL="https://YOUR_CHAT_UI/"
+export CRIT_MODEL="qwen2.5-coder-14b"
+export CRIT_URL="http://127.0.0.1:8080"
 crit chat
 ```
 
@@ -382,10 +356,6 @@ If script execution is blocked: `Set-ExecutionPolicy -Scope CurrentUser RemoteSi
 
 ```powershell
 crit review --quick --patch-file diff.patch --output-dir .\out
-```
-
-```powershell
-crit review --quick --headed --patch-file diff.patch
 ```
 
 ```powershell
@@ -429,10 +399,6 @@ crit chat
 ```
 
 ```powershell
-crit chat --headed
-```
-
-```powershell
 crit chat --prompt "Let's go through this file" `
   src\cli.py
 ```
@@ -467,16 +433,12 @@ crit --help
 ```
 
 ```powershell
-crit review --quick --model "GPT-5.1" --patch-file diff.patch
+crit review --quick --model "qwen2.5-coder-14b" --patch-file diff.patch
 ```
 
 ```powershell
-crit review --quick --cdp-url http://127.0.0.1:9222 --patch-file diff.patch
-```
-
-```powershell
-$env:CRIT_MODEL = "GPT-5.1"
-$env:CRIT_URL = "https://YOUR_CHAT_UI/"
+$env:CRIT_MODEL = "qwen2.5-coder-14b"
+$env:CRIT_URL = "http://127.0.0.1:8080"
 crit chat
 ```
 
@@ -496,12 +458,9 @@ These override matching fields in `config.json`.
 | --- | --- |
 | `CRIT_URL` | `url` |
 | `CRIT_MODEL` | `model` |
-| `CRIT_STORAGE_STATE` | `storage_state` |
-| `CRIT_USER_DATA_DIR` | `user_data_dir` |
-| `CRIT_CDP_URL` | `cdp_url` |
 | `CRIT_QUEUE_DIR` | `queue_dir` |
 | `CRIT_MAX_PARALLEL_TABS` | `max_parallel_tabs` |
-| `CRIT_API_KEY` | `local.api_key` (the local server's API key) |
+| `CRIT_API_KEY` | `local.api_key` (the model server's API key) |
 
 Linux: `export NAME=value`. PowerShell: `$env:NAME = "value"`.
 
@@ -517,7 +476,7 @@ Default `--output-dir` is `out`.
 
 | Mode | Written on success | Written on failure |
 | --- | --- | --- |
-| review | `review.md`, `review.json` | `screenshot.png`, `page.html` |
+| review | `review.md`, `review.json` | nothing; the error is in the log file |
 | general | `reply.md`, `reply.json` | same |
 | chat | `chat.md`, `chat.json` (skipped if you quit with no turns) | same |
 | submit | same as the mode, in `--output-dir` (copied from the worker queue), plus `status.json` and `job.json` (MR label and CI meta) | same, plus `status.json` and `job.json` |

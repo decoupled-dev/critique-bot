@@ -113,7 +113,7 @@ class _Fake:
 
 
 def _config(url: str, model: str = "qwen3.6-27b") -> BotConfig:
-    return BotConfig(url=url, selectors=None, model=model, backend="local", local=LocalConfig(),
+    return BotConfig(url=url, model=model, backend="local", local=LocalConfig(),
                      reply_start_ms=5_000, reply_stall_ms=5_000, reply_max_ms=20_000)
 
 

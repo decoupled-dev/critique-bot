@@ -2,10 +2,10 @@
 #
 # Install under Program Files (only administrators can write there), e.g.
 #   C:\Program Files\crit\crit.exe
-# and keep the browser profile and queue under the worker account's own
+# and keep the queue under the worker account's own
 # profile or a folder this script locks down. Do not install into a folder that
 # ordinary users (or CI jobs) can write to: anyone who can replace the exe or
-# config.json there runs code as the worker, with its signed-in browser.
+# config.json there runs code as the worker.
 #
 # Run it at logon or as a scheduled task under a dedicated worker account
 # (not the account the GitLab runner service uses):
@@ -22,8 +22,7 @@
 # full control for SYSTEM, Administrators, and the account running this script
 # only. If the GitLab runner uses another account, name it in $RunnerAccount:
 # it gets read/execute on the install folder (to run `submit`) and modify on
-# the queue folder only. The browser profile is made private to the worker
-# account by crit itself. Set $SkipAcl = $true if your administrators
+# the queue folder only. Set $SkipAcl = $true if your administrators
 # manage the ACLs themselves.
 
 $InstallDir = Join-Path $env:ProgramFiles "crit"

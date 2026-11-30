@@ -24,8 +24,8 @@ HEARTBEAT_EVERY_SEC = 5.0
 HEARTBEAT_STALE_SEC = 20.0
 POLL_SEC = 0.5
 #: How many times one job may be handed back to the queue after a recoverable
-#: browser failure before it is failed for good. Without a ceiling, a browser
-#: that is permanently broken (expired login, say) requeues forever.
+#: backend failure before it is failed for good. Without a ceiling, a backend
+#: that is permanently broken (a model server that never comes up, say) requeues forever.
 DEFAULT_MAX_ATTEMPTS = 3
 #: Completed job folders kept under results/ before the oldest are removed.
 DEFAULT_RESULT_RETENTION = 200
@@ -195,7 +195,7 @@ class FileQueue:
         self.results = root / "results"
         self.heartbeat_path = root / HEARTBEAT_NAME
         self.lock_path = root / LOCK_NAME
-        # Jobs hold whole prompts (code) and failure snapshots of the chat page.
+        # Jobs hold whole prompts (code) and the replies.
         self.shared = _shared_requested(root) if shared is None else bool(shared)
         #: Mode for files the CI user must read (status, review); None keeps the umask.
         self.file_mode: int | None = SHARED_FILE_MODE if self.shared else None
@@ -268,12 +268,12 @@ class FileQueue:
         job_id: str,
         *,
         max_attempts: int = DEFAULT_MAX_ATTEMPTS,
-        reason: str = "a recoverable browser error",
+        reason: str = "a recoverable backend error",
     ) -> bool:
-        """Move a claimed job back to inbox so it can run after Edge restarts.
+        """Move a claimed job back to inbox so it can run after the backend recovers.
 
         Returns False when the job ran out of attempts; it is failed instead, so
-        a permanently broken browser cannot spin the queue forever.
+        a permanently broken backend cannot spin the queue forever.
         """
         if not valid_name(job_id):
             return False

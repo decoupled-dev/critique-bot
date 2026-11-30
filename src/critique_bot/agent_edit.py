@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Text editing for the agent: matching, line endings, diffs, undo.
 
-The web chat copies code imperfectly. ``old_string`` arrives with ``N|``
+Models copy code imperfectly. ``old_string`` arrives with ``N|``
 prefixes, with backticks that were markdown in the file, with the wrong
 indentation, or with one word changed. :func:`replace_span` tries exact text
 first and then each looser match in turn, and only accepts a match that is

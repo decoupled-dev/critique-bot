@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """A model served on this PC or the network: llama.cpp, LM Studio, vLLM, or any OpenAI-compatible server.
 
-This is the second backend behind :mod:`critique_bot.provider`. It offers the same
-session as the browser backend, ``send(prompt) -> reply``, so the agent loop, the
-worker, and the one-shot commands do not know which one they talk to. One session
+This is the backend behind :mod:`critique_bot.model_api`. Its session is
+``send(prompt) -> reply``, so the agent loop, the worker, and the one-shot commands
+need nothing else from it. One session
 is one conversation: the messages so far go with every request, and ``new_chat``
 forgets them. Nothing leaves the PC: the server is reached over plain HTTP on
 loopback, without a proxy (``config.py`` refuses any other host unless it is
@@ -796,27 +796,6 @@ def probe_server(url: str, api_key: str | None = None) -> Probe:
             shown = ", ".join(names[:5]) + (", ..." if len(names) > 5 else "")
             return Probe(PROBE_OK, f"reachable, {len(names)} model{'s' if len(names) != 1 else ''}: {shown}", names)
     return Probe(PROBE_NO_MODELS, "reachable, but it does not list models (is it an OpenAI-compatible server?)")
-
-
-def probe_site(url: str) -> Probe:
-    """Whether a web page's host resolves and answers (a TCP connect, 3 s); nothing is sent."""
-    host, port, _https, _prefix = host_port(url)
-    where = _where(host, port)
-    try:
-        socket.getaddrinfo(host, port)
-    except socket.gaierror:
-        return Probe(PROBE_UNKNOWN_HOST, f"unknown host: {host}")
-    try:
-        socket.create_connection((host, port), timeout=_PROBE_CONNECT_SECONDS).close()
-    except socket.gaierror:
-        return Probe(PROBE_UNKNOWN_HOST, f"unknown host: {host}")
-    except ConnectionRefusedError:
-        return Probe(PROBE_REFUSED, f"refused: nothing is listening on {where}")
-    except (socket.timeout, TimeoutError):
-        return Probe(PROBE_TIMEOUT, f"timed out: {where} does not answer (firewall, proxy, or wrong address?)")
-    except OSError as exc:
-        return Probe(PROBE_FAILED, f"could not connect to {where}: {_one_line(str(exc) or type(exc).__name__, 100)}")
-    return Probe(PROBE_OK, f"reachable: {host} resolves and answers on port {port}")
 
 
 # --------------------------------------------------------------------------- context window

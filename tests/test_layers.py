@@ -42,8 +42,6 @@ LAYERS: dict[str, int] = {
     "local_model": MODELS,
     "tool_parse": MODELS,
     "profiles": MODELS,
-    # the web chat: a removable package (critique_bot/webchat/), reached only via model_api
-    "webchat": MODELS,
     # tools: what the agent can do on this machine; tool_api is its interface
     "tool_api": TOOLS,
     "agent_tools": TOOLS,
@@ -189,19 +187,14 @@ class LayerTests(unittest.TestCase):
         found = modules()
         missing = sorted(name for name in found if name not in LAYERS)
         self.assertEqual(missing, [], "add new modules to LAYERS in tests/test_layers.py")
-        # The web chat is optional: a crit without critique_bot/webchat/ is still whole.
-        gone = sorted(name for name in LAYERS if name not in found and name != "webchat")
+        gone = sorted(name for name in LAYERS if name not in found)
         self.assertEqual(gone, [], "remove deleted modules from LAYERS")
 
-    def test_nothing_outside_the_web_chat_imports_it_or_playwright(self) -> None:
-        """The web chat is removable: core crit reaches it only through model_api's registry."""
+    def test_nothing_imports_playwright(self) -> None:
+        """The web chat backend was removed (2026-11-30); a browser driver must not come back unnoticed."""
         offenders = []
-        for name, paths in modules().items():
-            if name == "webchat":
-                continue
+        for _name, paths in modules().items():
             for path in paths:
-                if "webchat" in _imports(path):
-                    offenders.append(f"{path.name} imports critique_bot.webchat")
                 tree = ast.parse(path.read_text(encoding="utf-8"))
                 for node in ast.walk(tree):
                     mods = [a.name for a in node.names] if isinstance(node, ast.Import) else (

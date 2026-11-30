@@ -140,7 +140,7 @@ class PosixInstallTests(unittest.TestCase):
         files = self._user_files()
         app = self.home / ".crit" / "app" / __version__
         out = self._uninstall(app)
-        self.assertEqual(out, ["crit is removed (settings, sign-in, and program). Project .crit folders were kept."])
+        self.assertEqual(out, ["crit is removed (settings and program). Project .crit folders were kept."])
         self.assertFalse((self.home / ".crit").exists())
         for name in ("old_config", "old_app"):
             self.assertFalse(files[name].exists(), name)
@@ -176,7 +176,7 @@ class PosixInstallTests(unittest.TestCase):
 
     def test_uninstall_from_source_or_with_nothing_there(self) -> None:
         out = self._uninstall(None)
-        self.assertEqual(out, ["crit is removed (settings and sign-in). Project .crit folders were kept."])
+        self.assertEqual(out, ["crit is removed (settings). Project .crit folders were kept."])
 
     def test_crit_uninstall_asks_nothing_and_never_installs(self) -> None:
         import sys
@@ -329,7 +329,7 @@ class WindowsUninstallTests(unittest.TestCase):
             self.assertIn("rmdir /s /q", started[0])
             self.assertIn(str(crit_home), started[0])
             self.assertIn("ping -n 3 127.0.0.1", started[0])  # about 2 s before the first try
-            self.assertEqual(out, ["crit is removed (settings, sign-in, and program). Project .crit folders were kept."])
+            self.assertEqual(out, ["crit is removed (settings and program). Project .crit folders were kept."])
             self.assertFalse((crit_home / "browser-profile").exists())
             self.assertFalse((crit_home / "config.json").exists())
             self.assertFalse((crit_home / "bin").exists())

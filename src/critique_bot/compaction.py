@@ -19,7 +19,7 @@ estimate of the message about to go. At a turn boundary, at most once every
   instead of masking.
 
 The first message (the cached prefix) is kept byte for byte; the summary is appended to
-it. Turn-, time- and size-based rotation is the web chat's, and stays there.
+it. Turn-, time- and size-based rotation (engine/chat.py) is the fallback without compaction.
 
 Engine layer. The engine applies a :class:`Result` with the session's
 ``replace_history`` and records it as a ``compaction`` event.

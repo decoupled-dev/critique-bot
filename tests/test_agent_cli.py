@@ -12,7 +12,6 @@ from critique_bot.agent_cli import main as agent_main
 from critique_bot.cli import main
 from critique_bot.config import ConfigError
 from critique_bot.cli import _resolve_mode
-from webchat_support import needs_webchat
 import argparse
 
 
@@ -42,11 +41,8 @@ class AgentCliTests(unittest.TestCase):
         config.write_text(
             json.dumps(
                 {
-                    "url": "https://chat.company.example/",
-                    "selectors": {
-                        "prompt_input": "textarea",
-                        "assistant_messages": ".markdown",
-                    },
+                    "backend": "local",
+                    "url": "http://127.0.0.1:9",
                 }
             ),
             encoding="utf-8",
@@ -77,11 +73,8 @@ class AgentCliTests(unittest.TestCase):
             config.write_text(
                 json.dumps(
                     {
-                        "url": "https://chat.company.example/",
-                        "selectors": {
-                            "prompt_input": "textarea",
-                            "assistant_messages": ".markdown",
-                        },
+                        "backend": "local",
+                        "url": "http://127.0.0.1:9",
                     }
                 ),
                 encoding="utf-8",
@@ -128,65 +121,6 @@ class AgentCliTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertTrue((Path(tmp) / ".crit" / "settings.json").is_file())
 
-    @needs_webchat
-    def test_first_run_inits_then_asks_before_opening_edge(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            config = self._config(root)
-            with patch("critique_bot.project_home.rebuild_index") as rebuild:
-                from critique_bot.code_index import IndexStats
-
-                rebuild.return_value = IndexStats(files=0, symbols=0)
-                with patch("critique_bot.welcome.stdio_is_tty", return_value=True):
-                    with patch("critique_bot.welcome.pick_theme", return_value=("dark", True)), patch(
-                        "critique_bot.welcome.pick_role", return_value="aosp-expert"
-                    ):
-                        with patch("critique_bot.welcome.ask_login", return_value=True):
-                            with patch("critique_bot.webchat.browser.needs_visible_login", return_value=True):
-                                with patch("critique_bot.webchat.provider.login_in_edge") as login:
-                                    with patch("critique_bot.engine.run_agent", return_value=0) as run:
-                                        code = agent_main(["--repo-dir", str(root), "--config", str(config)])
-            self.assertEqual(code, 0)
-            settings = json.loads((root / ".crit" / "settings.json").read_text(encoding="utf-8"))
-            prefs = self._prefs()  # the style and the welcome are per user
-            self.assertEqual(prefs["theme"], "dark")
-            self.assertTrue(prefs["syntax_preview"])
-            self.assertTrue(prefs["welcomed"])
-            self.assertNotIn("theme", settings)
-            self.assertEqual(settings["role"], "generic")  # picked from the (empty) project, not asked
-            login.assert_called_once()
-            run.assert_called_once()
-            self.assertEqual(run.call_args.args[2], "")
-            self.assertIsNone(run.call_args.kwargs["role"])
-
-    @needs_webchat
-    def test_declining_login_does_not_open_edge(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            config = self._config(root)
-            with patch("critique_bot.project_home.rebuild_index") as rebuild:
-                from critique_bot.code_index import IndexStats
-
-                rebuild.return_value = IndexStats(files=0, symbols=0)
-                with patch("critique_bot.welcome.stdio_is_tty", return_value=True):
-                    with patch("critique_bot.welcome.pick_theme", return_value=("light", False)), patch(
-                        "critique_bot.welcome.pick_role", return_value=None
-                    ):
-                        with patch("critique_bot.welcome.ask_login", return_value=False):
-                            with patch("critique_bot.webchat.provider.login_in_edge") as login:
-                                with patch("critique_bot.engine.run_agent", return_value=0) as run:
-                                    code = agent_main(["--repo-dir", str(root)])
-            self.assertEqual(code, 0)
-            settings = json.loads((root / ".crit" / "settings.json").read_text(encoding="utf-8"))
-            prefs = self._prefs()
-            self.assertEqual(prefs["theme"], "light")
-            self.assertNotIn("welcomed", prefs)
-            self.assertEqual(settings["role"], "generic")
-            self.assertEqual(settings["config"], "config.json")
-            login.assert_not_called()
-            run.assert_not_called()
-            self.assertTrue(config.is_file())
-
     def test_role_is_picked_from_the_files_once(self) -> None:
         import io
         from contextlib import redirect_stderr
@@ -220,7 +154,7 @@ class AgentCliTests(unittest.TestCase):
         """Set up once per user: a new folder asks no question and opens no screen."""
         with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
             team = Path(first) / "crit.json"
-            team.write_text(json.dumps({"url": "https://ai.corp.example/", "selectors": {"prompt_input": "textarea", "assistant_messages": ".m"}}), encoding="utf-8")
+            team.write_text(json.dumps({"backend": "local", "url": "http://gpu.corp.example:8080", "allowed_hosts": ["gpu.corp.example"]}), encoding="utf-8")
             self.user_config.parent.mkdir(parents=True, exist_ok=True)
             self.user_config.write_text(json.dumps({"config_file": str(team), "theme": "dark", "welcomed": True}), encoding="utf-8")
             with patch("critique_bot.project_home.rebuild_index"), patch(
@@ -229,34 +163,12 @@ class AgentCliTests(unittest.TestCase):
                 "builtins.input", side_effect=AssertionError("asked a question")
             ), patch("critique_bot.welcome.pick_theme", side_effect=AssertionError("theme screen")), patch(
                 "critique_bot.welcome.pick_role", side_effect=AssertionError("role screen")
-            ), patch("critique_bot.welcome.ask_login", side_effect=AssertionError("login question")), patch(
+            ), patch(
                 "critique_bot.engine.run_agent", return_value=0
             ) as run:
                 self.assertEqual(agent_main(["--repo-dir", second, "fix it"]), 0)
             run.assert_called_once()
-            self.assertEqual(run.call_args.args[0].url, "https://ai.corp.example/")
-
-    @needs_webchat
-    def test_theme_is_asked_once_per_user(self) -> None:
-        with tempfile.TemporaryDirectory() as one, tempfile.TemporaryDirectory() as two:
-            for root in (Path(one), Path(two)):
-                self._config(root)
-            with patch("critique_bot.project_home.rebuild_index"), patch(
-                "critique_bot.welcome.stdio_is_tty", return_value=True
-            ), patch("critique_bot.welcome.pick_theme", return_value=("light", True)) as pick, patch(
-                "critique_bot.welcome.ask_login", return_value=True
-            ), patch("critique_bot.webchat.browser.needs_visible_login", return_value=False), patch(
-                "critique_bot.engine.run_agent", return_value=0
-            ):
-                self.assertEqual(agent_main(["--repo-dir", one, "fix it"]), 0)
-                self.assertEqual(agent_main(["--repo-dir", two, "fix it"]), 0)
-            pick.assert_called_once()
-            self.assertEqual(self._prefs()["theme"], "light")
-            self.assertTrue(self._prefs()["welcomed"])
-            from critique_bot.config import effective_theme
-
-            self.assertEqual(effective_theme({}), "light")
-            self.assertEqual(effective_theme({"theme": "dark"}), "dark")  # a project's own choice stays
+            self.assertEqual(run.call_args.args[0].url, "http://gpu.corp.example:8080")
 
     def test_role_flag_is_normalized_stored_once_and_passed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

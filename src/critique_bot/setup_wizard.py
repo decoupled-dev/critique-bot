@@ -1,17 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
-"""First-run questions: how crit reaches the model, and what it needs to do that.
+"""First-run questions: where the model server is, and which model to use.
 
 A config file found without a question (``CRIT_CONFIG_FILE`` or the system location:
 ``/etc/crit/crit.json``, ``%ProgramData%\\crit\\crit.json``) wins: it is used
-and nothing is asked. Otherwise ``crit`` asks, one question at a time:
+and nothing is asked. Otherwise ``crit`` asks, one question at a time, for the model server
+(llama.cpp's llama-server, LM Studio, vLLM) on this PC or the network: ``ip:port``, then it
+checks that the server answers and which models it lists, then asks which model. A server
+on another PC goes into ``allowed_hosts`` (config validation needs it).
 
-- **Local model**: a model server (llama.cpp's llama-server, LM Studio, vLLM) on this PC or
-  the network. Asks for ``ip:port``, checks that it answers and which models it lists, then
-  which model. A server on another PC goes into ``allowed_hosts`` (config validation needs it).
-- **Web UI**: a page in the browser. Asks for its address, the model, and the page elements
-  (starter guesses that Enter accepts); ``crit setup`` checks them against the real page.
-
-Either way it then asks for names to hide (``redact_terms``) and says that personal data is
+It then asks for names to hide (``redact_terms``) and says that personal data is
 hidden too. Everything goes to the user config (``config.user_config_path()``) unless the
 command named another file, and everything can be changed later with ``crit config``. Ctrl+C
 or end of input at any question leaves the file as it was.
@@ -32,12 +29,10 @@ from urllib.parse import urlsplit
 
 from critique_bot import log, redaction
 from critique_bot.config import (
-    STARTER_SELECTORS,
     CompanySettings,
     ConfigError,
     _local_url,
     backend_kind,
-    clean_https_url,
     company_config_location,
     company_summary,
     load_company_settings,
@@ -67,33 +62,14 @@ class _Stop(Exception):
     """Ctrl+C or end of input at a question."""
 
 
-CHOICE_LINES = (
-    "How does crit reach the model?",
-    "  1) Local model (a model server on this PC or the network)",
-    "  2) Web UI (a page in the browser)",
+INTRO_LINES = (
+    "crit runs the model through a model server on this PC or the network",
+    "(llama.cpp's llama-server, LM Studio, vLLM, or another OpenAI-compatible server).",
     "(Or use a config file: crit config --config-file PATH)",
 )
-CHOICE_PROMPT = "Choose 1 or 2: "
 SERVER_PROMPT = "Model server (ip:port): "
 STOPPED = "Stopped; nothing was written."
 CHANGE_LATER = "Change any of this later with: crit config (see crit config --help)"
-WEB_UI_DONE = "Saved. To check the page elements against the real page: crit setup"
-NO_PICKER = "To switch models crit needs the model picker; without it the page's current model is used."
-
-#: The page elements asked for, in order: (key, label, required).
-ELEMENT_QUESTIONS = (
-    ("prompt_input", "Message box", True),
-    ("send_button", "Send button", False),
-    ("stop_button", "Stop button", False),
-    ("assistant_messages", "Replies", True),
-    ("model_dropdown", "Model picker", False),
-    ("model_dropdown_identifier", "Model picker identifier", False),
-    ("model_option", "Model option", False),
-)
-#: Keys asked with "(Enter to skip)" and no starter default.
-_SKIPPABLE = ("model_dropdown", "model_dropdown_identifier", "model_option")
-
-
 def use_found_config_file(path: Path, *, say: Say | None = None) -> WizardResult | None:
     """A config file found without asking (CRIT_CONFIG_FILE or the system location): write
     ``path`` (an empty user config: the file keeps being found where it is) and say which.
@@ -125,7 +101,7 @@ def run_wizard(
     probe: Callable[..., Any] | None = None,
     ask_secret: Ask | None = None,
 ) -> WizardResult | None:
-    """Ask how crit reaches the model and write ``path``. None when the person stops (Ctrl+C, EOF).
+    """Ask for the model server and the model, and write ``path``. None when the person stops (Ctrl+C, EOF).
 
     ``ask_secret`` asks for the model server's API key without echo (getpass by default)."""
     raw_ask = ask or input
@@ -156,13 +132,9 @@ def run_wizard(
     before = path.read_bytes() if path.is_file() else None
     try:
         say("")
-        for line in CHOICE_LINES:
+        for line in INTRO_LINES:
             say(line)
-        choice = _choose(asking, say)
-        if choice == "1":
-            data, after = _local(asking, say, probe, asking_secret)
-        else:
-            data, after = _web_ui(asking, say)
+        data, after = _local(asking, say, probe, asking_secret)
         _write(path, data)
         for line in after:
             say(line)
@@ -187,14 +159,6 @@ def _restore(path: Path, before: bytes | None) -> None:
             path.write_bytes(before)
     except OSError:
         pass
-
-
-def _choose(ask: Ask, say: Say) -> str:
-    while True:
-        answer = ask(CHOICE_PROMPT).strip()
-        if answer in ("1", "2"):
-            return answer
-        say("  Type 1 or 2.")
 
 
 # --------------------------------------------------------------------------- local model
@@ -312,90 +276,6 @@ def _ask_model(ask: Ask, say: Say, models: list[str]) -> str:
         return answer
 
 
-# --------------------------------------------------------------------------- Web UI
-
-
-def _web_ui(ask: Ask, say: Say) -> tuple[dict, list[str]]:
-    say("")
-    while True:
-        raw = ask("url: ").strip()
-        if not raw:
-            say("  Type the page's address, starting with https://")
-            continue
-        try:
-            url = clean_https_url(raw, "url")
-            break
-        except ConfigError as exc:
-            say(f"  {str(exc)[0].upper()}{str(exc)[1:]}.")
-    model = ask("Model (Enter for the page's default): ").strip()
-    selectors: dict[str, str] = {}
-    for key, label, required in ELEMENT_QUESTIONS:
-        selectors[key] = _ask_element(ask, say, key, label, required)
-    if model and not (selectors["model_dropdown"] or selectors["model_dropdown_identifier"]):
-        say(NO_PICKER)
-    data: dict[str, Any] = {"backend": "browser", "url": url, "selectors": selectors, "egress": "strict"}
-    if model:
-        data["model"] = model
-    return data, [WEB_UI_DONE]
-
-
-def _ask_element(ask: Ask, say: Say, key: str, label: str, required: bool) -> str:
-    default = "" if key in _SKIPPABLE else str(STARTER_SELECTORS.get(key) or "")
-    suffix = "(Enter to skip)" if key in _SKIPPABLE else (f"[{default}]" if default else "")
-    prompt = f"{label} ({key}) {suffix}".rstrip() + ": "
-    while True:
-        answer = ask(prompt).strip() or default
-        if not answer:
-            if required:
-                say("  This one is needed: type a CSS selector.")
-                continue
-            return ""
-        if key == "model_dropdown_identifier" and not _looks_like_css(answer):
-            return answer  # plain text (a label or id) is fine here
-        problem = css_problem(answer)
-        if problem is None:
-            return answer
-        say(f"  {problem}")
-
-
-def _looks_like_css(text: str) -> bool:
-    return text[:1] in ".#[" or any(ch in text for ch in "[]()'\"")
-
-
-def css_problem(text: str) -> str | None:
-    """Why ``text`` is obviously not a CSS selector (unbalanced brackets or quotes); None when
-    it may be one. The real check is ``crit setup`` against the page."""
-    stack: list[str] = []
-    pairs = {")": "(", "]": "["}
-    quote = ""
-    escaped = False
-    for ch in text:
-        if escaped:
-            escaped = False
-            continue
-        if ch == "\\":
-            escaped = True
-            continue
-        if quote:
-            if ch == quote:
-                quote = ""
-            continue
-        if ch in "'\"":
-            quote = ch
-        elif ch in "([":
-            stack.append(ch)
-        elif ch in ")]":
-            if not stack or stack.pop() != pairs[ch]:
-                return f"That is not a CSS selector: an unmatched {ch!r}."
-    if quote:
-        return f"That is not a CSS selector: a {quote} quote is not closed."
-    if stack:
-        return f"That is not a CSS selector: a {stack[-1]!r} is not closed."
-    if text[0] in ",>+~" or text[-1] in ",>+~":
-        return "That is not a CSS selector: it starts or ends with a combinator or comma."
-    return None
-
-
 # --------------------------------------------------------------------------- names to hide
 
 PII_LINE = (
@@ -442,7 +322,7 @@ def _yes_no(ask: Ask, prompt: str, *, default: bool) -> bool:
 
 
 def _write(path: Path, data: dict[str, Any]) -> None:
-    """Write the config readable by its owner only (it names hosts and selectors).
+    """Write the config readable by its owner only (it names hosts and may hold a key).
 
     The person's preferences already in the file (theme, welcomed) are kept."""
     from critique_bot.config import USER_PREF_KEYS, read_config_dict

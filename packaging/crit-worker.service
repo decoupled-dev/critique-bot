@@ -5,20 +5,19 @@ Wants=network-online.target
 
 # The worker runs as its own user, never as the GitLab runner user: CI jobs run
 # whatever a branch's .gitlab-ci.yml says, and must not be able to read the
-# signed-in browser profile (SSO cookies), processing/ jobs, or the token.
+# worker's settings (the model server's API key), processing/ jobs, or the token.
 # One-time setup (see DEPLOY.md, "CI runner (GitLab)"):
 #
 #   sudo useradd --system --home-dir /var/lib/crit --create-home \
 #        --shell /usr/sbin/nologin crit
 #   sudo usermod -aG crit gitlab-runner      # CI may use the queue group
 #   sudo install -d -o crit -g crit -m 2750 /var/lib/crit/queue
-#   # config.json: "queue_dir": "/var/lib/crit/queue",
-#   #              "user_data_dir": "/var/lib/crit/.edge-profile"
+#   # config.json: "queue_dir": "/var/lib/crit/queue"
 #   sudo chown -R root:crit /opt/crit && sudo chmod -R o-rwx /opt/crit
 #
 # With CRIT_QUEUE_SHARED=1 the worker keeps inbox/ at 2770 (CI writes jobs),
 # results/ at 2750 with 0640 status/review files (CI reads them), and
-# processing/, failure snapshots, and the browser profile owner-only.
+# processing/ owner-only.
 
 [Service]
 Type=simple
@@ -38,8 +37,8 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=read-only
-# The only places the worker writes: its home (profile, queue). Add the folder
-# of config.json's queue_dir / user_data_dir here if you keep them elsewhere.
+# The only places the worker writes: its home (queue, ~/.crit). Add the folder
+# of config.json's queue_dir here if you keep it elsewhere.
 ReadWritePaths=/var/lib/crit
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
@@ -50,11 +49,9 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 RestrictRealtime=yes
 # Not set on purpose:
-#  - RestrictNamespaces: Chromium's sandbox creates user/PID/network namespaces;
-#    restricting them breaks the sandbox (and would push toward --no-sandbox).
-#  - MemoryDenyWriteExecute: the V8 JIT in Edge/Chromium needs W+X memory.
-#  - PrivateUsers / SystemCallFilter=@system-service: also break the sandbox.
-# Never run this unit as root: as root the browser starts without its sandbox.
+#  - RestrictNamespaces, PrivateUsers, SystemCallFilter=@system-service: crit's
+#    command sandbox (bubblewrap) creates user/PID/network namespaces.
+# Never run this unit as root.
 
 [Install]
 WantedBy=multi-user.target

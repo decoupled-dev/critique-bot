@@ -140,10 +140,6 @@ def bundled_section() -> list[str]:
         "- **The PyInstaller bootloader**: GPL-2.0-or-later WITH the PyInstaller bootloader",
         "  exception, which allows shipping it with programs under any license",
         "  (https://github.com/pyinstaller/pyinstaller/blob/develop/COPYING.txt).",
-        "- **Node.js**, inside Playwright's driver: MIT and the licenses of its bundled",
-        "  components. Its full text is the Node.js part of Playwright's license above, and the",
-        "  bundle keeps it as `playwright/driver/LICENSE`, with Playwright's own notices in",
-        "  `playwright/driver/package/ThirdPartyNotices.txt`.",
         "",
     ]
 

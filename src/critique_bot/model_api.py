@@ -1,24 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 """The model layer's interface: everything above it talks to a model through this module.
 
-A backend (a model served on this PC, or the optional web chat page in Edge) implements
+A backend (today only a model server speaking the OpenAI-compatible API) implements
 :class:`ChatProvider` and :class:`ChatSession`. The engine, the review apps, and the CI
 worker depend only on these types, the errors, and the helpers below, so a backend can
 change, or a new one be added, without touching them, and they can be tested with a fake
 session (any object with ``send``; the rest is optional).
 
-The local server backend is :mod:`critique_bot.local_model`. Other backends register
-themselves with :func:`register_backend`: the web chat in :mod:`critique_bot.webchat`, a
-removable package that nothing else imports. :func:`open_provider` picks one from
-``backend`` in ``config.json``; :func:`backend_hooks` hands the command line a backend's
-extra hooks (sign-in, setup) or None when that backend is not installed.
+The local server backend is :mod:`critique_bot.local_model`; :func:`open_provider` opens it.
+Cloud adapters (plan Stage 11) are to plug in behind the same two types.
 """
 
 from __future__ import annotations
 
-import importlib
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from critique_bot.config import BotConfig
@@ -30,13 +26,9 @@ __all__ = [
     "ChatError",
     "ChatProvider",
     "ChatSession",
-    "CloudflareBlocked",
     "ModelError",
-    "ReplyNotStarted",
     "ReplyStalled",
     "backend_error",
-    "backend_hooks",
-    "register_backend",
     "context_tokens",
     "list_models",
     "model_label",
@@ -48,7 +40,6 @@ __all__ = [
     "record_probe",
     "server_presets",
     "probe_server",
-    "probe_site",
     "save_failure",
     "server_info",
     "tool_mode",
@@ -65,33 +56,24 @@ class ModelError(RuntimeError):
 
 
 class BackendError(ModelError):
-    """The backend could not start, or it died (the browser closed). Reopen the provider to go on."""
+    """The backend could not start, or it died. Reopen the provider to go on."""
 
 
 class ChatError(ModelError):
-    """A reply did not complete (web chat page or local server)."""
-
-
-class ReplyNotStarted(ChatError):
-    """The page showed no reply and no generating signal after the send (and a second send)."""
-
-
-class CloudflareBlocked(ChatError):
-    """A Cloudflare challenge that a headless window cannot pass. Retrying headless does not help."""
+    """A reply did not complete."""
 
 
 class ReplyStalled(ChatError):
-    """A reply started, then nothing arrived: no text and no generating signal for too long."""
+    """A reply started, then nothing arrived for too long."""
 
 
 class ChatSession:
-    """One conversation: one browser tab, or one message list sent to a local model.
+    """One conversation: one message list sent to the model.
 
     Only :meth:`send` is required. Callers treat the rest as optional, so a test can pass
     any object with ``send``.
     """
 
-    page: Any = None
     #: How the last reply ended (``{"completion": COMPLETION_STOPPED, ...}``). Callers can
     #: tell a reply the backend declared finished from one that went quiet.
     last_detail: dict[str, Any] | None = None
@@ -108,7 +90,7 @@ class ChatSession:
         return False
 
     def save_failure(self, output_dir: Path) -> None:
-        """Save what helps debug a failed turn (a browser saves a screenshot and the page HTML)."""
+        """Save what helps debug a failed turn."""
         return None
 
     def close(self) -> None:
@@ -122,9 +104,9 @@ class ChatSession:
 
 
 class ChatProvider:
-    """Process-level backend resources: the Edge process, or nothing for a local model."""
+    """Process-level backend resources (nothing for a local model server)."""
 
-    #: More than one session may run at the same time (helper tabs, parallel review jobs).
+    #: More than one session may run at the same time (helper sessions, parallel review jobs).
     can_parallelize: bool = False
 
     def session(
@@ -145,68 +127,16 @@ class ChatProvider:
         self.close()
 
 
-#: Backends other than the local server, by ``config.backend`` name: (factory, hooks).
-_BACKENDS: dict[str, tuple[Callable[..., ChatProvider], Any]] = {}
-#: Optional packages that register a backend when imported, by backend name.
-_OPTIONAL_BACKENDS = {"browser": "critique_bot.webchat"}
-_MISSING_HINT = {
-    "browser": (
-        "the web UI backend is not installed in this crit (critique_bot.webchat is missing). "
-        "Install it with: pip install 'critique-bot[webchat]', or use a local model: "
-        "crit config --backend local --local-url http://127.0.0.1:8080"
-    ),
-}
+def open_provider(config: BotConfig) -> ChatProvider:
+    """The model server ``config`` names, not started yet (use it as a context manager)."""
+    from critique_bot.local_model import LocalModelProvider
 
-
-def register_backend(name: str, factory: Callable[..., ChatProvider], *, hooks: Any = None) -> None:
-    """Make ``backend: <name>`` open ``factory(config, headed=...)``. Called by optional packages."""
-    _BACKENDS[name] = (factory, hooks)
-
-
-def _load_backend(name: str) -> tuple[Callable[..., ChatProvider], Any] | None:
-    if name not in _BACKENDS and name in _OPTIONAL_BACKENDS:
-        try:
-            importlib.import_module(_OPTIONAL_BACKENDS[name])
-        except ImportError:
-            return None
-    return _BACKENDS.get(name)
-
-
-def backend_hooks(name: str = "browser") -> Any:
-    """The extra hooks a backend offers the command line, or None when it is not installed."""
-    found = _load_backend(name)
-    return found[1] if found else None
-
-
-def open_provider(config: BotConfig, *, headed: bool = False) -> ChatProvider:
-    """The backend ``config.backend`` names, not started yet (use it as a context manager)."""
-    if config.is_local:
-        from critique_bot import log
-        from critique_bot.local_model import LocalModelProvider
-
-        if headed:
-            log.info("--headed does nothing with a local model: there is no browser")
-        return LocalModelProvider(config)
-    found = _load_backend(config.backend)
-    if found is None:
-        raise BackendError(_MISSING_HINT.get(config.backend, f"unknown backend {config.backend!r}"))
-    return found[0](config, headed=headed)
+    return LocalModelProvider(config)
 
 
 def backend_error(exc: BaseException) -> BackendError | None:
-    """``exc`` as a BackendError when it means the backend is gone (a closed browser), else None."""
-    if isinstance(exc, BackendError):
-        return exc
-    for _, hooks in list(_BACKENDS.values()):
-        mapper = getattr(hooks, "as_backend_error", None)
-        if callable(mapper):
-            try:
-                mapped = mapper(exc)
-            except Exception:  # noqa: BLE001 - a broken mapper must not hide the real error
-                continue
-            if mapped is not None:
-                return mapped
-    return None
+    """``exc`` as a BackendError when it means the backend is gone, else None."""
+    return exc if isinstance(exc, BackendError) else None
 
 
 def save_failure(session: Any, output_dir: Path) -> None:
@@ -234,26 +164,15 @@ def probe_server(url: str, api_key: str | None = None) -> Any:
     return probe(url, api_key)
 
 
-def probe_site(url: str) -> Any:
-    """Whether a web page's host resolves and answers (see local_model.Probe)."""
-    from critique_bot.local_model import probe_site as probe
-
-    return probe(url)
-
-
 def model_label(config: BotConfig) -> str:
-    """What a header calls the model: the name, and where it runs when it is local."""
-    if not config.is_local:
-        return config.model or ""
+    """What a header calls the model: the name, and where it runs."""
     from critique_bot.local_model import server_label
 
     return f"{config.model or '(first served model)'} · local at {server_label(config.url)}"
 
 
 def context_tokens(config: BotConfig) -> int | None:
-    """The context window in tokens when the backend has a known one (a local model), else None."""
-    if not config.is_local:
-        return None
+    """The context window in tokens: ``local.num_ctx``, else what the server reports, capped by the profile."""
     from critique_bot.local_model import DEFAULT_NUM_CTX, server_context_window
 
     if config.local.num_ctx:
@@ -277,18 +196,16 @@ def model_profile(config: BotConfig) -> Any:
 
 def tool_mode(config: BotConfig) -> str:
     """``native`` (the server's tool calling) or ``prompted`` (tools described in the prompt,
-    calls written as text) for a local model; the profile decides, and ``auto`` trusts the
-    last ``crit doctor model`` probe for this server and model. ``prompted`` for the web chat."""
-    if not config.is_local:
-        return "prompted"
+    calls written as text); the profile decides, and ``auto`` trusts the
+    last ``crit doctor model`` probe for this server and model."""
     from critique_bot import profiles
 
     return profiles.effective_tool_mode(model_profile(config), config.url, config.model or "")
 
 
 def native_tools_ok(config: BotConfig) -> bool:
-    """Whether the engine should send tools natively (a local model whose profile allows it)."""
-    return config.is_local and tool_mode(config) == "native"
+    """Whether the engine should send tools natively (the model's profile allows it)."""
+    return tool_mode(config) == "native"
 
 
 def server_info(config: BotConfig) -> dict[str, Any]:

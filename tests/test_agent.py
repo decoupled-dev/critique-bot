@@ -22,7 +22,6 @@ from critique_bot.agent import (
 from critique_bot.agent_shell import Shell, command_argv as shell_command_argv, tool_hints
 from critique_bot.agent_tools import TaskState, canonical_tool
 from critique_bot.model_api import COMPLETION_IDLE
-from webchat_support import needs_webchat
 
 # Fails until the file "flag" says good; runs the same in bash and PowerShell (no grep on Windows).
 _PY_CHECK_FLAG = f'"{sys.executable}" -c "import sys; sys.exit(0 if open(\'flag\').read().startswith(\'good\') else 1)"'
@@ -1346,21 +1345,6 @@ class RobustLoopTests(unittest.TestCase):
         self.assertEqual(len(set(session.sent)), 1)
         self.assertEqual(sleeps, list(agent.RETRY_DELAYS))
 
-    def test_a_cloudflare_block_in_a_headless_window_is_not_retried(self) -> None:
-        from unittest import mock
-
-        import critique_bot.agent as agent
-        from critique_bot.model_api import CloudflareBlocked
-
-        sleeps: list[float] = []
-        session = _Raising([CloudflareBlocked("Cloudflare blocked the headless browser."), "2 + 2 is 4."])
-        with mock.patch("critique_bot.engine.chat._sleep", sleeps.append):
-            with self.assertRaises(CloudflareBlocked):
-                _loop(session, Path(tempfile.mkdtemp()), "what is 2 + 2?")
-        # Straight up to the session, which reopens the browser as a visible window.
-        self.assertEqual(len(session.sent), 1)
-        self.assertEqual(sleeps, [])
-
     def test_chat_page_errors_end_the_task_after_the_retries(self) -> None:
         from unittest import mock
 
@@ -1715,45 +1699,6 @@ class RobustLoopTests(unittest.TestCase):
         outcome: list[str] = []
         _loop(session, Path(tempfile.mkdtemp()), "what is 2 + 2?", read_message=reader, outcome=outcome)
         self.assertEqual(outcome, ["COMPLETED"])
-
-    @needs_webchat
-    def test_browser_session_opens_a_new_chat(self) -> None:
-        from types import SimpleNamespace
-
-        from critique_bot.model_api import ChatSession
-
-        from critique_bot.webchat.provider import PageBrowserSession
-
-        visits: list[str] = []
-        page = SimpleNamespace(goto=lambda url, **_kw: visits.append(url))
-        session = PageBrowserSession(page, SimpleNamespace(url="https://chat.example/", timeout_ms=1000), close_page=False)
-        session._prepared = True
-        self.assertTrue(session.new_chat())
-        self.assertEqual(visits, ["https://chat.example/"])
-        self.assertFalse(session._prepared)
-        self.assertFalse(ChatSession().new_chat())
-
-    @needs_webchat
-    def test_new_chat_never_reopens_a_saved_conversation(self) -> None:
-        from types import SimpleNamespace
-
-        from critique_bot.webchat.provider import PageBrowserSession, fresh_chat_url
-
-        for url, fresh in (
-            ("https://chat.company.example/c/68e1-abc", "https://chat.company.example/"),
-            ("https://chat.company.example/c/68e1-abc/", "https://chat.company.example/"),
-            ("https://chat.company.example/g/g-p-123-proj/c/68e1-abc", "https://chat.company.example/g/g-p-123-proj"),
-            ("https://chat.company.example/g/g-abc/c/1?model=gpt-4o#x", "https://chat.company.example/g/g-abc?model=gpt-4o"),
-            ("https://chat.company.example/g/g-abc", "https://chat.company.example/g/g-abc"),
-            ("https://chat.company.example/", "https://chat.company.example/"),
-            ("https://chat.example/?model=x", "https://chat.example/?model=x"),
-        ):
-            self.assertEqual(fresh_chat_url(url), fresh, url)
-        visits: list[str] = []
-        page = SimpleNamespace(goto=lambda url, **_kw: visits.append(url))
-        config = SimpleNamespace(url="https://chat.company.example/c/68e1-abc", timeout_ms=1000)
-        self.assertTrue(PageBrowserSession(page, config, close_page=False).new_chat())
-        self.assertEqual(visits, ["https://chat.company.example/"])
 
 
 if __name__ == "__main__":

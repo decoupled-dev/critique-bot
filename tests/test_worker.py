@@ -8,13 +8,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from critique_bot.model_api import BackendError as BrowserError  # any backend failure
-from webchat_support import needs_webchat
-from critique_bot.config import BotConfig, Selectors
+from critique_bot.model_api import BackendError
+from critique_bot.config import BotConfig
 from critique_bot.model_api import ChatProvider, ChatSession
 from critique_bot.queue import FileQueue, Job, RateLimiter
 from critique_bot.worker import (
-    _browser_provider_loop,
+    _provider_loop,
     _execute_job,
     _run_job,
     _save_job_failure,
@@ -25,9 +24,8 @@ from critique_bot.worker import (
 
 def _config(queue_dir: str, **overrides: object) -> BotConfig:
     values: dict[str, object] = {
-        "url": "https://chat.example/",
-        "selectors": Selectors(prompt_input="textarea", assistant_messages=".a"),
-        "model": "GPT-5.1",
+        "url": "http://127.0.0.1:9",
+        "model": "qwen-test",
         "queue_dir": queue_dir,
         "min_interval_seconds": 0,
         "interval_jitter_seconds": 0,
@@ -205,9 +203,9 @@ class ExecuteJobTests(unittest.TestCase):
 
     def test_browser_error_requeues_and_reraises(self) -> None:
         job = self._job()
-        with self.assertRaises(BrowserError):
+        with self.assertRaises(BackendError):
             _execute_job(
-                FakeProvider(BrowserError("edge gone")),
+                FakeProvider(BackendError("edge gone")),
                 self.config,
                 self.queue,
                 job,
@@ -217,50 +215,13 @@ class ExecuteJobTests(unittest.TestCase):
         self.assertTrue((self.queue.inbox / f"{job.id}.json").is_file())
         self.assertFalse((self.queue.processing / f"{job.id}.json").exists())
 
-    @needs_webchat
-    def test_closed_context_is_requeued_as_browser_error(self) -> None:
-        job = self._job()
-        with self.assertRaises(BrowserError) as ctx:
-            _execute_job(
-                FakeProvider(
-                    RuntimeError(
-                        "BrowserContext.new_page: Target page, context or browser has been closed"
-                    )
-                ),
-                self.config,
-                self.queue,
-                job,
-                isolated=False,
-            )
-        self.assertIn("restart the browser", str(ctx.exception).lower())
-        self.assertIsNone(self.queue.read_status(job.id))
-        self.assertTrue((self.queue.inbox / f"{job.id}.json").is_file())
-
-    @needs_webchat
-    def test_chat_closed_page_is_requeued(self) -> None:
-        from critique_bot.model_api import ChatError
-
-        job = self._job()
-        with self.assertRaises(BrowserError):
-            _execute_job(
-                FakeProvider(
-                    ChatError("Target page, context or browser has been closed")
-                ),
-                self.config,
-                self.queue,
-                job,
-                isolated=False,
-            )
-        self.assertIsNone(self.queue.read_status(job.id))
-        self.assertTrue((self.queue.inbox / f"{job.id}.json").is_file())
-
     def test_run_job_requeues_when_execute_did_not(self) -> None:
         job = self._job()
         with patch(
             "critique_bot.worker._execute_job",
-            side_effect=BrowserError("later"),
+            side_effect=BackendError("later"),
         ):
-            with self.assertRaises(BrowserError):
+            with self.assertRaises(BackendError):
                 _run_job(
                     FakeProvider("unused"),
                     self.config,
@@ -276,9 +237,9 @@ class ExecuteJobTests(unittest.TestCase):
         self.queue.fail(job.id, "already", stem=job.stem, label=job.label)
         with patch(
             "critique_bot.worker._execute_job",
-            side_effect=BrowserError("later"),
+            side_effect=BackendError("later"),
         ):
-            with self.assertRaises(BrowserError):
+            with self.assertRaises(BackendError):
                 _run_job(
                     FakeProvider("unused"),
                     self.config,
@@ -404,16 +365,15 @@ class BrowserProviderLoopTests(unittest.TestCase):
 
         with patch("critique_bot.worker.open_provider", fake_open):
             with patch("critique_bot.worker._interruptible_sleep", fake_sleep):
-                _browser_provider_loop(
+                _provider_loop(
                     self.config,
                     self.queue,
                     RateLimiter(0, 0),
                     stop,
-                    headed=True,
                 )
         self.assertEqual(opened["n"], 0)
 
-    def test_opens_browser_for_work_then_stays_closed(self) -> None:
+    def test_opens_backend_for_work_then_stays_closed(self) -> None:
         self.queue.enqueue(mode="review", stem="review", prompt="p")
         provider = FakeProvider("ok")
         opened: list[FakeProvider] = []
@@ -426,23 +386,22 @@ class BrowserProviderLoopTests(unittest.TestCase):
             return bool(opened) and not self.queue.has_waiting()
 
         with patch("critique_bot.worker.open_provider", fake_open):
-            _browser_provider_loop(
+            _provider_loop(
                 self.config,
                 self.queue,
                 RateLimiter(0, 0),
                 stop,
-                headed=True,
             )
         self.assertEqual(len(opened), 1)
         status_files = list((self.root / "results").glob("*/status.json"))
         self.assertEqual(len(status_files), 1)
 
-    def test_browser_error_does_not_relaunch_when_queue_is_empty(self) -> None:
+    def test_backend_error_does_not_retry_when_queue_is_empty(self) -> None:
         self.queue.enqueue(mode="review", stem="review", prompt="p")
 
         class ClosingBoom(FakeProvider):
             def close(self) -> None:
-                raise BrowserError("chrome killed")
+                raise BackendError("chrome killed")
 
         provider = ClosingBoom("ok")
         opened: list[FakeProvider] = []
@@ -456,22 +415,21 @@ class BrowserProviderLoopTests(unittest.TestCase):
 
         with patch("critique_bot.worker.open_provider", fake_open):
             with patch("critique_bot.worker._interruptible_sleep", lambda *_: None):
-                _browser_provider_loop(
+                _provider_loop(
                     self.config,
                     self.queue,
                     RateLimiter(0, 0),
                     stop,
-                    headed=True,
                 )
         self.assertEqual(len(opened), 1)
 
-    def test_browser_error_relaunches_when_work_remains(self) -> None:
+    def test_backend_error_retries_when_work_remains(self) -> None:
         self.queue.enqueue(mode="review", stem="review", prompt="p")
         opened: list[int] = []
 
         class LaunchBoom:
             def __enter__(self) -> FakeProvider:
-                raise BrowserError("launch failed")
+                raise BackendError("launch failed")
 
             def __exit__(self, *exc: object) -> None:
                 return None
@@ -485,12 +443,11 @@ class BrowserProviderLoopTests(unittest.TestCase):
 
         with patch("critique_bot.worker.open_provider", fake_open):
             with patch("critique_bot.worker._interruptible_sleep", lambda *_: None):
-                _browser_provider_loop(
+                _provider_loop(
                     self.config,
                     self.queue,
                     RateLimiter(0, 0),
                     stop,
-                    headed=True,
                 )
         self.assertEqual(len(opened), 2)
         self.assertTrue(self.queue.has_waiting())

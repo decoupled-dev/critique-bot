@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""First-run terminal welcome: text style, the role for this project, then the Edge sign-in window.
+"""First-run terminal welcome: text style, then the role for this project.
 
 The screen is the same shape as a coding agent's first launch: a banner,
 a small scene, a style list, and a live preview of a diff. Arrow keys move
@@ -329,22 +329,6 @@ def pick_role(
     finally:
         if clear:
             emit("\033[?25h")
-
-
-def ask_login(
-    *,
-    prompt: Callable[[str], str] | None = None,
-    write: Callable[[str], None] | None = None,
-) -> bool:
-    """Ask before opening Edge. Enter means yes."""
-    _say(write, "")
-    _say(write, f"Sign in with Microsoft Edge so {COMMAND} can use the page at your url.")
-    _say(write, "The login window closes after the message box is ready.")
-    try:
-        line = (prompt or input)("Open the login window? [Y/n] ")
-    except EOFError:
-        return False
-    return line.strip().lower() not in {"n", "no"}
 
 
 def reopen_theme(workspace: Path) -> None:

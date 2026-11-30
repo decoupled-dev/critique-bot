@@ -6,15 +6,14 @@ The only data that may leave the PC is the conversation with the configured chat
 crit turns that off in two places:
 
 * ``apply_to_process()`` runs first thing in every crit command. It sets the
-  switches below in crit's own environment, so Playwright's driver, the browser it
-  starts, and every program crit runs inherit them.
+  switches below in crit's own environment, so every program crit runs inherits them.
 * The agent's commands get ``TELEMETRY_OFF_ENV`` again on top of their environment
   (agent_shell), in case a caller passed an environment of its own.
 
 The values are forced, not defaults: a ``DO_NOT_TRACK=0`` left in the user's shell
 does not turn reporting back on for crit.
 
-crit's own Python dependencies (playwright, rich, prompt_toolkit and what they pull
+crit's own Python dependencies (rich, prompt_toolkit and what they pull
 in) send nothing: they contain no reporting code (checked for each pinned version;
 tests/test_privacy.py keeps the dependency list from growing unreviewed).
 """

@@ -21,11 +21,8 @@ class SubmitCliTests(unittest.TestCase):
         self.config.write_text(
             json.dumps(
                 {
-                    "url": "https://example.invalid/chat",
-                    "selectors": {
-                        "prompt_input": "textarea",
-                        "assistant_messages": ".assistant",
-                    },
+                    "backend": "local",
+                    "url": "http://127.0.0.1:9",
                     "queue_dir": str(self.folder / "queue"),
                 }
             ),
@@ -152,50 +149,6 @@ class SubmitCliTests(unittest.TestCase):
                 )
         self.assertEqual(code, 1)
         self.assertIn("model crashed", stderr.getvalue())
-
-    def test_submit_headed_is_ignored(self) -> None:
-        from critique_bot.queue import FileQueue
-
-        FileQueue(self.folder / "queue").beat()
-
-        def wait_ok(self_q, job_id, *, timeout_sec, poll_sec=0.5):
-            from critique_bot.queue import JobStatus
-
-            dest = self_q.result_dir(job_id)
-            (dest / "review.md").write_text("x\n", encoding="utf-8")
-            self_q.finish(
-                job_id,
-                JobStatus(
-                    id=job_id,
-                    ok=True,
-                    error=None,
-                    stem="review",
-                    started_at=None,
-                    finished_at=None,
-                    elapsed_seconds=0.1,
-                ),
-            )
-            return self_q.read_status(job_id)
-
-        with unittest.mock.patch.object(FileQueue, "wait", wait_ok):
-            with redirect_stderr(io.StringIO()):
-                with io.StringIO() as buf:
-                    from contextlib import redirect_stdout
-
-                    with redirect_stdout(buf):
-                        code = main(
-                            [
-                                "submit",
-                                "--config",
-                                str(self.config),
-                                "--patch-file",
-                                str(self.patch),
-                                "--output-dir",
-                                str(self.out),
-                                "--headed",
-                            ]
-                        )
-        self.assertEqual(code, 0)
 
     def test_submit_falls_back_to_gitlab_diff_when_merge_base_missing(self) -> None:
         from critique_bot.gitlab import MrContext

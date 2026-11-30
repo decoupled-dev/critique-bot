@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """The open conversation: sends with retries, tracks its size, starts over when asked.
 
-A web chat slows down and forgets the protocol as it grows, so it moves to a new chat by
-size, turns and time. A model API session is compacted by context pressure instead
-(engine/context.py); its message list is the engine's (see :attr:`_Chat.messages`).
+A model API session is compacted by context pressure (engine/context.py); its message list
+is the engine's (see :attr:`_Chat.messages`). Without compaction (no known context window,
+or ``"compaction": false``) the chat moves to a new one by size, turns and time.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from critique_bot import tool_api as agent_tools
 from critique_bot.engine import runtime, ui
 from critique_bot.engine.replies import _provider_error
 from critique_bot.engine.text import _one_line
-from critique_bot.model_api import ChatError, CloudflareBlocked, ReplyStalled
+from critique_bot.model_api import ChatError, ReplyStalled
 from critique_bot.prompt_build import without_ready as _without_ready
 
 
@@ -42,8 +42,8 @@ HEALTH_BAD_REPLIES = 3
 CUT_REPLIES_PER_CHAT = 2
 
 
-#: A web chat gets slow and forgetful well before its context is full. These are the
-#: sizes at which crit moves to a new chat in the middle of a task; between tasks it
+#: A chat gets slow and forgetful well before its context is full. Without compaction these
+#: are the sizes at which crit moves to a new chat in the middle of a task; between tasks it
 #: moves at half of each.
 DEFAULT_COMPACT_AFTER_CHARS = 120_000
 
@@ -66,7 +66,7 @@ RETRIES_BEFORE_NEW_CHAT = 1
 DEFAULT_REPLY_RETRIES = 3
 
 
-#: Seconds between resends when the chat page shows an error instead of a reply.
+#: Seconds between resends when the backend returns an error instead of a reply.
 RETRY_DELAYS = (5.0, 15.0, 45.0)
 
 
@@ -75,11 +75,11 @@ _sleep = time.sleep
 
 
 class _ProviderFailed(RuntimeError):
-    """The chat page kept showing an error instead of a reply."""
+    """The backend kept returning an error instead of a reply."""
 
 
 def _stop_reply(session: Any) -> None:
-    """Ask the chat page to stop a reply it is still writing. Best effort."""
+    """Ask the backend to stop a reply it is still writing. Best effort."""
     stop = getattr(session, "stop_generation", None)
     if not callable(stop):
         return
@@ -92,7 +92,7 @@ def _stop_reply(session: Any) -> None:
 class _Chat:
     """The open conversation: sends with retries, tracks its size, starts over when asked.
 
-    A web chat slows down and forgets the protocol as it grows. Past
+    A chat slows down and forgets the protocol as it grows. Past
     ``compact_after`` characters, or after the model breaks the protocol
     ``AMNESIA_VIOLATIONS`` times in a row, the next message goes to a new
     chat with the instructions and a summary in front of it.
@@ -113,11 +113,11 @@ class _Chat:
         native = runtime.native_tools()
         if native is not None and callable(getattr(session, "use_tools", None)):
             session.use_tools(native)
-        #: A helper tab's chat: no spinner and no notes in the terminal.
+        #: A helper's chat: no spinner and no notes in the terminal.
         self.quiet = quiet
         self.seed = (seed or "").strip()
         self.retries = max(0, retries)
-        #: Where a failed send saves the page's screenshot and HTML before the retry (None: nowhere).
+        #: Where a failed send saves what helps debug it before the retry (None: nowhere).
         self.failure_dir: Path | None = None
         self.compact_after = compact_after
         self.chars = 0
@@ -153,8 +153,8 @@ class _Chat:
         self.pending_notes: list[str] = []
         #: A model API session's conversation (OpenAI chat messages), owned by the engine: it
         #: is installed in the session before every request and grows by what the exchange
-        #: added, and compaction and resume replace it. None for a web chat, whose page holds
-        #: the conversation.
+        #: added, and compaction and resume replace it. None for a session that keeps its own
+        #: conversation (a test double with only ``send``).
         self.messages: list[dict[str, Any]] | None = None
         if callable(getattr(session, "history", None)) and callable(getattr(session, "replace_history", None)):
             try:
@@ -192,17 +192,15 @@ class _Chat:
             try:
                 reply = self.session.send(outgoing)
                 problem = _provider_error(reply)
-            except CloudflareBlocked:
-                raise  # only a visible window gets past it; the session reopens one
             except ChatError as exc:
-                reply, problem = "", f"the chat page failed: {_one_line(str(exc), 160)}"
+                reply, problem = "", f"the model request failed: {_one_line(str(exc), 160)}"
                 self.log.write("error", message=problem, attempt=attempt)
                 stalled = isinstance(exc, ReplyStalled)
                 if self.failure_dir is not None:
                     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
                     folder = self.failure_dir / f"{stamp}-attempt{attempt + 1}"
                     model_api.save_failure(self.session, folder)
-                    log.info(f"saved what the chat page showed to {folder}")
+                    log.info(f"saved what the backend returned to {folder}")
             finally:
                 if not self.quiet:
                     ui._waiting(False)

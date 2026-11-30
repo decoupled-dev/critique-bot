@@ -10,8 +10,7 @@ Build from the repo root:
 import sys
 from pathlib import Path
 
-from PyInstaller.compat import is_win
-from PyInstaller.utils.hooks import collect_all, collect_dynamic_libs, collect_submodules, copy_metadata
+from PyInstaller.utils.hooks import collect_submodules
 
 ROOT = Path(SPECPATH).resolve().parent
 # collect_submodules("critique_bot") below imports the package; work from a plain checkout too.
@@ -21,31 +20,9 @@ datas = []
 binaries = []
 hiddenimports = []
 
-for package in ("playwright", "pyee"):
-    pkg_datas, pkg_binaries, pkg_hidden = collect_all(package)
-    datas += pkg_datas
-    binaries += pkg_binaries
-    hiddenimports += pkg_hidden
-
-binaries += collect_dynamic_libs("greenlet")
 # rich loads unicode tables and pygments lexers/styles by name at runtime.
 for package in ("rich", "pygments", "prompt_toolkit"):
     hiddenimports += collect_submodules(package)
-datas += copy_metadata("playwright")
-datas += copy_metadata("greenlet")
-
-try:
-    import playwright
-
-    driver_dir = Path(playwright.__file__).resolve().parent / "driver"
-    node_name = "node.exe" if is_win else "node"
-    node_path = driver_dir / node_name
-    if node_path.is_file():
-        binaries.append((str(node_path), "playwright/driver"))
-    if driver_dir.is_dir():
-        datas.append((str(driver_dir), "playwright/driver"))
-except ImportError:
-    pass
 
 # Every prompt crit can load (agent.txt, agent_openai.txt, review.txt, ...): crit reads
 # prompts only from its own bundle, so a missing one is a broken release.
@@ -85,11 +62,7 @@ a = Analysis(
     datas=datas,
     hiddenimports=hiddenimports
     # Every critique_bot module: several are imported lazily, and a new one must not be missed.
-    + collect_submodules("critique_bot")
-    + [
-        "playwright.sync_api",
-        "greenlet",
-    ],
+    + collect_submodules("critique_bot"),
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

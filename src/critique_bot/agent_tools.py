@@ -4181,7 +4181,7 @@ def _delegate(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     if ctx.delegate is None:
         return err(
             "delegate",
-            "no helper chats in this session (helper_sessions is 0, or the browser has no remote debugging); "
+            "no helper chats in this session (helper_sessions is 0); "
             "do the work here with the other tools",
         )
     return ctx.delegate(briefs)

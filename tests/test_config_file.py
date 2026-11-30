@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The config file: a shared file with url, selectors, and the rest, layered under the user's own.
+"""The config file: a shared file with the model server, network rules, and the rest, layered under the user's own.
 
 Every test runs with its own user folder, ProgramData, and system location (all temporary),
 so nothing here reads or writes the person's ~/.config, /etc, or %APPDATA%.
@@ -27,10 +27,8 @@ def _real_system_path() -> Path:
     """config.system_company_config_path itself (test_00_isolation points it at a temp file)."""
     return getattr(config, "_real_system_company_config_path", config.system_company_config_path)()
 
-_TEAM = {
-    "url": "https://ai.corp.example/",
-    "selectors": {"prompt_input": "#box", "assistant_messages": ".reply"},
-}
+MODEL = "http://gpu.corp.example:8080"
+_TEAM = {"backend": "local", "url": MODEL, "allowed_hosts": ["gpu.corp.example"]}
 
 
 class _Isolated(unittest.TestCase):
@@ -142,40 +140,34 @@ class DiscoveryTests(_Isolated):
 class LayeringTests(_Isolated):
     def test_no_config_file_keeps_the_old_behavior(self) -> None:
         cfg = load_config(self.user_config({**_TEAM, "model": "m"}))
-        self.assertEqual(cfg.url, "https://ai.corp.example/")
+        self.assertEqual(cfg.url, MODEL)
         self.assertEqual(cfg.company_config, "")
         self.assertFalse(config.company_cache_path().exists())
 
     def test_locked_keys_ignore_the_users_values(self) -> None:
         team = {
             **_TEAM,
-            "backend": "browser",
-            "allowed_hosts": ["login.corp.example"],
+            "allowed_hosts": ["gpu.corp.example", "login.corp.example"],
             "redact_pii": True,
-            "cdp_url": "",
             "gitlab": {"base_url": "https://gitlab.corp.example"},
         }
         cfg = self.load(
             {
-                "url": "https://elsewhere.example/",
-                "backend": "local",
+                "url": "http://127.0.0.1:9000",
+                "backend": "browser",  # locked: the file's backend wins, so this is not even an error
                 "allowed_hosts": ["evil.example"],
                 "redact_pii": False,
-                "cdp_url": "http://127.0.0.1:9222",
-                "selectors": {"prompt_input": "#mine", "send_button": "#send"},
                 "gitlab": {"base_url": "https://gitlab.elsewhere.example"},
                 "gitlab_base_url": "https://gitlab.elsewhere.example",
             },
             team,
         )
-        self.assertEqual(cfg.url, "https://ai.corp.example/")
-        self.assertEqual(cfg.backend, "browser")
-        self.assertEqual(cfg.allowed_hosts, ("login.corp.example",))
+        self.assertEqual(cfg.url, MODEL)
+        self.assertEqual(cfg.backend, "local")
+        self.assertEqual(cfg.allowed_hosts, ("gpu.corp.example", "login.corp.example"))
         self.assertTrue(cfg.redact_pii)
-        self.assertIsNone(cfg.cdp_url)
-        self.assertEqual(cfg.selectors.prompt_input, "#box")  # locked key by key
-        self.assertEqual(cfg.selectors.send_button, "#send")  # the file did not set it
         self.assertEqual(cfg.gitlab.base_url, "https://gitlab.corp.example")
+        self.assertEqual(egress.policy().model_host, "gpu.corp.example")
 
     def test_local_server_settings_are_locked(self) -> None:
         team = {"backend": "local", "url": "http://127.0.0.1:8080", "local": {"num_ctx": 16384}}
@@ -184,16 +176,10 @@ class LayeringTests(_Isolated):
         self.assertIsNone(cfg.local.temperature)
 
     def test_env_does_not_change_locked_keys(self) -> None:
-        with patch.dict(os.environ, {"CRITIQUE_CHAT_URL": "https://other.example/", "CRITIQUE_EGRESS": "open"}):
+        with patch.dict(os.environ, {"CRITIQUE_CHAT_URL": "http://127.0.0.1:9999", "CRITIQUE_EGRESS": "open"}):
             cfg = self.load({}, {**_TEAM, "egress": "strict"})
-        self.assertEqual(cfg.url, "https://ai.corp.example/")
+        self.assertEqual(cfg.url, MODEL)
         self.assertEqual(cfg.egress, "strict")
-
-    def test_cdp_override_ignored_when_the_file_sets_it(self) -> None:
-        cfg = self.load({}, {**_TEAM, "egress": "open", "cdp_url": "http://127.0.0.1:9333"})
-        self.assertEqual(cfg.cdp_url, "http://127.0.0.1:9333")
-        cfg = load_config(self.user, cdp_url_override="http://127.0.0.1:9444")
-        self.assertEqual(cfg.cdp_url, "http://127.0.0.1:9333")
 
     def test_redact_terms_are_both_lists(self) -> None:
         cfg = self.load({"redact_terms": ["Globex", "acme corp"]}, {**_TEAM, "redact_terms": ["Acme Corp"]})
@@ -204,17 +190,6 @@ class LayeringTests(_Isolated):
         self.assertEqual(self.load({"egress": "strict"}, {**_TEAM, "egress": "open"}).egress, "strict")
         self.assertEqual(self.load({}, {**_TEAM, "egress": "open"}).egress, "open")
 
-    def test_page_network_lock(self) -> None:
-        cfg = self.load({"page_network": "open"}, {**_TEAM, "page_network": "strict"})
-        self.assertEqual(cfg.page_network, "strict")
-        self.assertTrue(cfg.filter_chat_page)
-        self.assertTrue(egress.page_restricted())
-        cfg = self.load({"page_network": "strict"}, {**_TEAM, "page_network": "open"})
-        self.assertEqual(cfg.page_network, "strict")
-        cfg = self.load({}, _TEAM)
-        self.assertEqual(cfg.page_network, "open")
-        self.assertFalse(cfg.filter_chat_page)
-
     def test_other_keys_default_from_the_file_user_wins(self) -> None:
         team = {**_TEAM, "model": "team-model", "timeout_ms": 1000, "max_files": 5}
         cfg = self.load({"model": "mine"}, team)
@@ -224,16 +199,16 @@ class LayeringTests(_Isolated):
 
     def test_unknown_keys_are_only_noted(self) -> None:
         cfg = self.load({}, {**_TEAM, "future_setting": 1})
-        self.assertEqual(cfg.url, "https://ai.corp.example/")
+        self.assertEqual(cfg.url, MODEL)
 
 
 class RequiredKeysTests(_Isolated):
     def test_missing_keys_are_named(self) -> None:
-        path = self.team_file({"selectors": {"assistant_messages": ".r"}})
+        path = self.team_file({"model": "m"})
         self.user_config({"config_file": str(path)})
         with self.assertRaises(ConfigError) as caught:
             load_config(self.user)
-        self.assertEqual(str(caught.exception), f"{path} is missing: url, selectors.prompt_input")
+        self.assertEqual(str(caught.exception), f"{path} is missing: url")
 
     def test_local_backend_needs_only_the_url(self) -> None:
         path = self.team_file({"backend": "local"})
@@ -242,7 +217,7 @@ class RequiredKeysTests(_Isolated):
         self.assertIn("is missing: url", str(caught.exception))
 
     def test_bad_values(self) -> None:
-        for bad in ([1, 2], {**_TEAM, "egress": "loose"}, {**_TEAM, "page_network": "x"}, {**_TEAM, "selectors": "x"}):
+        for bad in ([1, 2], {**_TEAM, "egress": "loose"}, {**_TEAM, "backend": "browser"}, {**_TEAM, "local": "x"}):
             path = self.team_file(bad)  # type: ignore[arg-type]
             with self.assertRaises(ConfigError, msg=str(bad)) as caught:
                 load_config(self.user_config({"config_file": str(path)}))
@@ -272,7 +247,7 @@ class CacheTests(_Isolated):
         err = io.StringIO()
         with redirect_stderr(err):
             cfg = load_config(self.user)
-        self.assertEqual(cfg.url, "https://ai.corp.example/")
+        self.assertEqual(cfg.url, MODEL)
         notice = f"{path} cannot be read; using its copy from {time.strftime('%Y-%m-%d')}"
         self.assertNotIn(notice, err.getvalue())  # the log file only
         self.assertIn(notice, __import__("critique_bot.log", fromlist=["x"]).log_file_path().read_text(encoding="utf-8"))
@@ -316,7 +291,7 @@ class FirstRunTests(_Isolated):
         self.assertEqual(script.asked, [])
         self.assertEqual(script.said, [])  # found without a question: nothing on screen
         self.assertIn(f"Using {self.system}", __import__("critique_bot.log", fromlist=["x"]).log_file_path().read_text(encoding="utf-8"))
-        self.assertEqual(load_config(self.user).url, "https://ai.corp.example/")
+        self.assertEqual(load_config(self.user).url, MODEL)
 
     def test_env_file_is_used_without_questions(self) -> None:
         path = self.team_file()
@@ -326,11 +301,11 @@ class FirstRunTests(_Isolated):
         self.assertEqual(script.said, [])
         self.assertIn(f"Using {path}", __import__("critique_bot.log", fromlist=["x"]).log_file_path().read_text(encoding="utf-8"))
 
-    def test_without_a_config_file_it_asks_how_crit_reaches_the_model(self) -> None:
+    def test_without_a_config_file_it_asks_for_the_model_server(self) -> None:
         script = _Script("^C")
         script.ask = _interrupt_at(script, "^C")  # type: ignore[method-assign]
         self.assertIsNone(setup_wizard.run_wizard(self.user, ask=script.ask, say=script.say))
-        self.assertEqual(script.asked, [setup_wizard.CHOICE_PROMPT])
+        self.assertEqual(script.asked, [setup_wizard.SERVER_PROMPT])
         self.assertIn("(Or use a config file: crit config --config-file PATH)", script.said)
         self.assertNotIn("Config file path (Enter if none): ", script.asked)
         self.assertFalse(self.user.exists())
@@ -352,7 +327,7 @@ class FirstRunTests(_Isolated):
         location = config_cmd.resolve_config_path(None, self.project)
         self.assertEqual(location.source, "user")
         self.assertFalse(location.exists)
-        script = _Script("1", "127.0.0.1:8080", "", "")
+        script = _Script("127.0.0.1:8080", "", "")
         probe = lambda url: local_model.Probe("ok", "reachable, 1 model: qwen", ["qwen"])  # noqa: E731
         setup_wizard.run_wizard(self.user, ask=script.ask, say=script.say, probe=probe)
         data = json.loads(self.user.read_text(encoding="utf-8"))
@@ -387,7 +362,7 @@ class ConfigCommandTests(_Isolated):
         self.assertEqual(json.loads(self.user.read_text(encoding="utf-8"))["config_file"], str(good))
         code, out, _ = _run_config([])
         self.assertIn(f"Config file: {good}", out)
-        self.assertIn("url: https://ai.corp.example/ (config file, locked)", out)
+        self.assertIn(f"Model server: {MODEL} (config file, locked)", out)
         code, out, err = _run_config(["--config-file", "none"])
         self.assertEqual(code, 0, err)
         self.assertNotIn("config_file", json.loads(self.user.read_text(encoding="utf-8")))
@@ -399,32 +374,40 @@ class ConfigCommandTests(_Isolated):
         self.assertFalse(self.user.exists())
 
     def test_locked_keys_are_refused(self) -> None:
-        good = self.team_file({**_TEAM, "allowed_hosts": ["x.corp.example"], "egress": "strict", "redact_pii": True, "redact_terms": ["Acme Corp"]})
+        good = self.team_file({**_TEAM, "allowed_hosts": ["gpu.corp.example", "x.corp.example"], "egress": "strict", "redact_pii": True, "redact_terms": ["Acme Corp"]})
         self.user_config({"config_file": str(good)})
         message = f"This is set in the config file {good}; change it there."
         for argv in (
-            ["--url", "https://other.example/"],
+            ["--url", "http://127.0.0.1:9000"],
+            ["--local-url", "127.0.0.1:9000"],
             ["--allow-host", "evil.example"],
             ["--egress", "open"],
             ["--pii", "off"],
-            ["--selector", "prompt_input=#other"],
             ["--unredact", "Acme Corp"],
         ):
             code, _, err = _run_config(argv)
             self.assertEqual(code, 2, argv)
             self.assertIn(message, err, argv)
         self.assertEqual(json.loads(self.user.read_text(encoding="utf-8")), {"config_file": str(good)})
-        # Not locked: a selector the file leaves out, a model, more names to hide.
-        code, _, err = _run_config(["--selector", "send_button=#send", "--model", "m", "--redact", "Globex"])
+        # Not locked: a model, more names to hide.
+        code, _, err = _run_config(["--model", "m", "--redact", "Globex"])
         self.assertEqual(code, 0, err)
 
-    def test_page_network_flag_and_summary(self) -> None:
-        code, _, err = _run_config(["--url", "https://ai.corp.example/", "--page-network", "strict"])
+    def test_url_sets_the_model_server(self) -> None:
+        code, out, err = _run_config(["--url", "http://127.0.0.1:9000"])
         self.assertEqual(code, 0, err)
-        self.assertEqual(json.loads(self.user.read_text(encoding="utf-8"))["page_network"], "strict")
-        _run_config(["--page-network", "open"])
+        data = json.loads(self.user.read_text(encoding="utf-8"))
+        self.assertEqual((data["backend"], data["url"]), ("local", "http://127.0.0.1:9000"))
+        self.assertIn("model server set to http://127.0.0.1:9000", out)
         _, out, _ = _run_config([])
-        self.assertIn("Page network: open (the page loads its own sites); crit's own traffic: strict", out)
+        self.assertIn("Model server: http://127.0.0.1:9000", out)
+
+    def test_browser_only_flags_are_gone(self) -> None:
+        for argv in (["--page-network", "strict"], ["--selector", "prompt_input=#x"], ["--site-user", "me"],
+                     ["--proxy-user", "me"], ["--backend", "browser"]):
+            with self.subTest(argv), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                config_cmd.main(argv)
+        self.assertFalse(self.user.exists())
 
     def test_theme_flag_is_per_user(self) -> None:
         code, _, err = _run_config(["--theme", "light"])
@@ -556,7 +539,7 @@ class DoubleClickTests(_Isolated):
     def test_double_click_asks_the_same_first_run_questions(self) -> None:
         from critique_bot import __main__ as entry
 
-        answers = iter(["1", "127.0.0.1:8080", "", "", ""])  # local, server, model, names, Enter to close
+        answers = iter(["127.0.0.1:8080", "", "", ""])  # server, model, names, Enter to close
         asked: list[str] = []
 
         def fake_input(prompt: str = "") -> str:
@@ -571,8 +554,8 @@ class DoubleClickTests(_Isolated):
             "critique_bot.local_model.probe_server", return_value=probe
         ), patch("builtins.input", side_effect=fake_input), redirect_stdout(out), redirect_stderr(io.StringIO()):
             self.assertEqual(entry.main(), 0)
-        self.assertEqual(asked[:3], [setup_wizard.CHOICE_PROMPT, setup_wizard.SERVER_PROMPT, "Model [qwen]: "])
-        self.assertIn("How does crit reach the model?", out.getvalue())
+        self.assertEqual(asked[:2], [setup_wizard.SERVER_PROMPT, "Model [qwen]: "])
+        self.assertIn(setup_wizard.INTRO_LINES[0], out.getvalue())
         self.assertIn("crit runs in a terminal", out.getvalue())
         self.assertEqual(json.loads(self.user.read_text(encoding="utf-8"))["backend"], "local")
 

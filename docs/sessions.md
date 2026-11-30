@@ -34,7 +34,7 @@ Each event has `seq` (1, 2, ...), `ts` (UTC), `turn` (model replies so far) and 
 | `session_started` / `session_resumed` | model, backend, cwd, crit version; how a resume rebuilt the conversation |
 | `system_prompt`, `tools_declared` | the prefix and the native tool list, with their hashes |
 | `user_message` | a task as typed, with the mode and role |
-| `model_request` | message count, prefix hash and whether the prefix is unchanged, tools hash, and for the web chat the text sent |
+| `model_request` | message count, prefix hash and whether the prefix is unchanged, tools hash |
 | `assistant_turn` | the reply, its tool calls, reasoning, usage (prompt, completion, cached tokens), parse notes, and `wire`: the messages the exchange added to a model API session |
 | `permission_decision` | an approval asked or applied: kind, what, allowed, reason, mode |
 | `tool_started`, `tool_result` | tool, call id, arguments, ok, a one-line summary, the full result |
@@ -77,9 +77,6 @@ continues the copy. `/status` shows the current session's id.
   `assistant_turn` deltas, with every mask and summary applied) and handed back to the
   session, up to the last complete turn. The instructions are not sent again. If crit was
   killed while tools ran, those calls get a "not run" answer and the next message says so.
-- **Web chat:** a page conversation cannot be rebuilt, so a new chat starts with the
-  instructions and a summary of the log (earlier tasks, the open task, files changed, the
-  last command, the model's last words), the same way a long chat moves to a new one.
 
 A fork at `SEQ` rebuilds exactly the history the original had at that event.
 
@@ -146,6 +143,6 @@ history applies it, so a resume continues from the compacted conversation. Setti
 `compaction_prefer_summary` (for a model that loses more from masking than from a summary;
 `masking_penalty` in a model profile means the same).
 
-The web chat keeps its own rule: a new conversation after a size, a number of messages, or
+Separately, a new conversation starts after a size, a number of messages, or
 a time (`compact_after_chars`, `compact_after_turns`, `compact_after_minutes`), with a
 handoff note.

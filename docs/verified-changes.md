@@ -126,8 +126,6 @@ across modules. The third trigger is the failed first attempt above.
 Over `crit serve`, the flow runs the same way: its steps are `notice` events, its records are
 `flow_state`, `repro_result`, `test_run` and `review_result` events
 ([sessions.md](sessions.md)), and approvals of the commands it runs are `request` events.
-The web chat speaks the same text protocol, so the flow works there too; its reviewer opens
-a second tab.
 
 ## Measuring it
 

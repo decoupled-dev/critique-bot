@@ -57,5 +57,4 @@ nav:
       - crit vs opencode: comparison.md
   - Internals:
       - Architecture: architecture.md
-      - Web chat (optional backend): headless-chat-performance.md
   - Contributing: contributing.md

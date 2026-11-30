@@ -53,7 +53,6 @@ class SetupCritShTests(unittest.TestCase):
             "--venv", str(VENV),
             "--config", str(self.config),
             "--bin-dir", str(self.bin_dir),
-            "--skip-browser-check",
             *extra,
         ]
         proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=180)
@@ -83,9 +82,17 @@ class SetupCritShTests(unittest.TestCase):
     def test_help(self) -> None:
         proc = subprocess.run([BASH, str(SH_SCRIPT), "--help"], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0)
-        for flag in ("--venv", "--config", "--bin-dir", "--proxy", "--with-index", "--no-path",
-                     "--skip-browser-check", "--install-deps"):
+        for flag in ("--venv", "--config", "--bin-dir", "--proxy", "--with-index", "--no-path"):
             self.assertIn(flag, proc.stdout)
+        for gone in ("--skip-browser-check", "--install-deps"):  # still accepted, no longer offered
+            self.assertNotIn(gone, proc.stdout)
+
+    def test_old_browser_flags_are_accepted_and_ignored(self) -> None:
+        proc = subprocess.run([BASH, str(SH_SCRIPT), "--skip-browser-check", "--install-deps", "--bogus"],
+                              capture_output=True, text=True)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("--bogus", proc.stderr)
+        self.assertNotIn("--skip-browser-check", proc.stderr)
 
     def test_unknown_option_fails(self) -> None:
         proc = subprocess.run([BASH, str(SH_SCRIPT), "--bogus"], capture_output=True, text=True)
@@ -132,7 +139,7 @@ class SetupCritShTests(unittest.TestCase):
         env.pop("CRIT_SETUP_SKIP_INSTALL", None)
         proc = subprocess.run(
             [BASH, str(SH_SCRIPT), "--venv", str(venv), "--config", str(self.config),
-             "--bin-dir", str(self.bin_dir), "--skip-browser-check", "--no-path",
+             "--bin-dir", str(self.bin_dir), "--no-path",
              "--proxy", proxy],
             env=env, capture_output=True, text=True, timeout=180,
         )
@@ -155,7 +162,7 @@ class SetupCritShTests(unittest.TestCase):
     def test_install_writes_wrappers_and_config(self) -> None:
         proc = self._run("--no-path")
         self.assertIn("==> Writing commands", proc.stdout)
-        self.assertIn("crit config --url https://ai.example.com/", proc.stdout)
+        self.assertIn("crit config --backend local --local-url http://127.0.0.1:8080", proc.stdout)
         self.assertIn("PONG", proc.stdout)
 
         expected = {
@@ -171,11 +178,8 @@ class SetupCritShTests(unittest.TestCase):
 
         example = json.loads((ROOT / "config.example.json").read_text(encoding="utf-8"))
         data = json.loads(self.config.read_text(encoding="utf-8"))
-        self.assertEqual(data["user_data_dir"], str(self.config.parent / ".edge-profile"))
-        self.assertEqual(list(data), list(example))
-        for key, value in example.items():
-            if key != "user_data_dir":
-                self.assertEqual(data[key], value)
+        self.assertEqual(data, example)
+        self.assertNotIn("user_data_dir", data)
         self.assertFalse((self.home / ".bashrc").exists())
 
         # crit --help works through the wrapper from another folder.
@@ -224,7 +228,7 @@ class SetupCritShTests(unittest.TestCase):
                    CRIT_SETUP_SKIP_INSTALL="1", PATH=env_path)
         proc = subprocess.run(
             [BASH, str(SH_SCRIPT), "--venv", str(VENV), "--config", str(self.config),
-             "--bin-dir", str(self.bin_dir), "--skip-browser-check"],
+             "--bin-dir", str(self.bin_dir)],
             env=env, capture_output=True, text=True, timeout=180,
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -249,25 +253,6 @@ class SetupCritShTests(unittest.TestCase):
         self._run("--no-path")
         self.assertNotIn("/old/crit", (self.bin_dir / "crit").read_text(encoding="utf-8"))
         self.assertEqual(list(self.bin_dir.glob("*.bak*")), [])
-
-    def test_existing_config_user_data_dir_rules(self) -> None:
-        self.config.parent.mkdir(parents=True)
-        for value, expected in (
-            ("profile dir", str(self.config.parent / "profile dir")),
-            ("system", "system"),
-            ("/abs/profile", "/abs/profile"),
-            ("", str(self.config.parent / ".edge-profile")),
-        ):
-            with self.subTest(value=value):
-                self.config.write_text(
-                    json.dumps({"url": "https://x/", "user_data_dir": value, "z": 1}, indent=2) + "\n",
-                    encoding="utf-8",
-                )
-                self._run("--no-path")
-                data = json.loads(self.config.read_text(encoding="utf-8"))
-                self.assertEqual(data["user_data_dir"], expected)
-                self.assertEqual(list(data), ["url", "user_data_dir", "z"])
-                self.assertEqual(data["url"], "https://x/")
 
 
 @unittest.skipIf(os.name == "nt" or BASH is None, "setup-crit.sh needs bash")
@@ -294,7 +279,7 @@ class SetupCritShRedactTermsTests(unittest.TestCase):
         env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(ROOT / "src"), env.get("PYTHONPATH", "")]))
         cmd = [
             BASH, str(SH_SCRIPT), "--venv", str(self.venv), "--config", str(self.config),
-            "--bin-dir", str(self.tmp / "bin"), "--skip-browser-check", "--no-path", *extra,
+            "--bin-dir", str(self.tmp / "bin"), "--no-path", *extra,
         ]
         return subprocess.run(cmd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180)
 

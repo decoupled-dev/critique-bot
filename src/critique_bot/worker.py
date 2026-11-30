@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import signal
-import sys
 import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
@@ -13,9 +12,7 @@ from typing import Callable
 
 from critique_bot import log
 from critique_bot.config import BotConfig
-from critique_bot.model_api import COMPLETION_IDLE, ChatError, ChatProvider, open_provider
-from critique_bot.model_api import BackendError as BrowserError
-from critique_bot.model_api import backend_error as as_browser_error
+from critique_bot.model_api import COMPLETION_IDLE, BackendError, ChatError, ChatProvider, backend_error, open_provider
 from critique_bot.model_api import save_failure
 from critique_bot.output import isoformat, write_output
 from critique_bot.queue import (
@@ -29,10 +26,11 @@ from critique_bot.queue import (
 )
 from critique_bot.review_session import run_review_session
 
-BROWSER_RESTART_SEC = 5.0
+#: Pause before the model server is tried again after it failed.
+BACKEND_RETRY_SEC = 5.0
 
 
-def run_worker(config: BotConfig, *, headed: bool) -> int:
+def run_worker(config: BotConfig) -> int:
     queue = FileQueue(Path(config.queue_dir))
     try:
         lock = queue.acquire_worker_lock()
@@ -61,7 +59,6 @@ def run_worker(config: BotConfig, *, headed: bool) -> int:
             interval_jitter_seconds=config.interval_jitter_seconds,
             max_parallel_tabs=config.max_parallel_tabs,
             requeued=requeued or None,
-            headed=headed,
             url=config.url or None,
             model=config.model or "(none)",
         )
@@ -72,7 +69,7 @@ def run_worker(config: BotConfig, *, headed: bool) -> int:
         flush=True,
     )
     try:
-        _browser_provider_loop(config, queue, limiter, stop, headed=headed)
+        _provider_loop(config, queue, limiter, stop)
     finally:
         log.info("worker stopping")
         # Nothing is executing by now (both loops drain before returning), so
@@ -110,39 +107,37 @@ def _wait_for_jobs(queue: FileQueue, stop: Callable[[], bool]) -> bool:
         if queue.has_waiting():
             return True
         if not logged:
-            log.info("queue empty; leaving the browser closed until a job arrives")
+            log.info("queue empty; leaving the model server alone until a job arrives")
             logged = True
         _interruptible_sleep(POLL_SEC, stop)
     return False
 
 
-def _browser_provider_loop(
+def _provider_loop(
     config: BotConfig,
     queue: FileQueue,
     limiter: RateLimiter,
     stop: Callable[[], bool],
-    *,
-    headed: bool,
 ) -> None:
     while not stop():
         if not _wait_for_jobs(queue, stop):
             return
         try:
-            log.info("opening the model server for queued work" if config.is_local else "opening browser for queued work")
-            with open_provider(config, headed=headed) as provider:
+            log.info("opening the model server for queued work")
+            with open_provider(config) as provider:
                 _session_loop(provider, config, queue, limiter, stop)
             if not stop() and not queue.has_waiting():
-                log.info("queue drained; closing the backend" if config.is_local else "queue drained; closing browser")
-        except (BrowserError, ChatError) as exc:
-            # A ChatError here comes from opening the backend (a local model server that is down).
-            log.error(f"browser error: {exc}" if isinstance(exc, BrowserError) else f"model server: {exc}")
+                log.info("queue drained; closing the backend")
+        except (BackendError, ChatError) as exc:
+            # A ChatError here comes from opening the backend (a model server that is down).
+            log.error(f"model server: {exc}")
             if stop():
                 break
             if not queue.has_waiting():
-                log.info("queue empty after browser error; not relaunching")
+                log.info("queue empty after a model server error; not retrying")
                 continue
-            log.info(f"{'retrying the model server' if config.is_local else 'restarting Edge'} in {BROWSER_RESTART_SEC:.0f}s")
-            _interruptible_sleep(BROWSER_RESTART_SEC, stop)
+            log.info(f"retrying the model server in {BACKEND_RETRY_SEC:.0f}s")
+            _interruptible_sleep(BACKEND_RETRY_SEC, stop)
 
 
 def _session_loop(
@@ -154,10 +149,7 @@ def _session_loop(
 ) -> None:
     parallel = max(int(config.max_parallel_tabs), 1)
     if parallel > 1 and not provider.can_parallelize:
-        log.warn(
-            f"max_parallel_tabs={parallel} needs Edge remote debugging; "
-            "running one tab"
-        )
+        log.warn(f"max_parallel_tabs={parallel}: this backend runs one session at a time")
         parallel = 1
     if parallel <= 1:
         _sequential_loop(provider, config, queue, limiter, stop)
@@ -191,17 +183,17 @@ def _parallel_loop(
 ) -> None:
     log.info(f"running up to {parallel} reviews in parallel")
     inflight: dict[Future[None], str] = {}
-    browser_error: BrowserError | None = None
+    backend_failure: BackendError | None = None
 
     def collect_done() -> None:
-        nonlocal browser_error
+        nonlocal backend_failure
         for future in [item for item in inflight if item.done()]:
             job_id = inflight.pop(future)
             try:
                 future.result()
-            except BrowserError as exc:
-                log.error(f"job {job_id} browser error: {exc}")
-                browser_error = exc
+            except BackendError as exc:
+                log.error(f"job {job_id} backend error: {exc}")
+                backend_failure = exc
             except Exception as exc:
                 log.exception(f"job {job_id} thread failed: {exc}")
 
@@ -212,11 +204,11 @@ def _parallel_loop(
         try:
             while not stop():
                 collect_done()
-                if browser_error is not None:
+                if backend_failure is not None:
                     if inflight:
                         wait(inflight, timeout=POLL_SEC, return_when=FIRST_COMPLETED)
                         continue
-                    raise browser_error
+                    raise backend_failure
                 if len(inflight) >= parallel:
                     wait(inflight, timeout=POLL_SEC, return_when=FIRST_COMPLETED)
                     continue
@@ -248,7 +240,7 @@ def _run_job(
 ) -> None:
     try:
         _execute_job(provider, config, queue, job, isolated=isolated)
-    except BrowserError:
+    except BackendError:
         if queue.read_status(job.id) is None:
             queue.requeue_job(job.id, max_attempts=config.max_attempts)
         raise
@@ -257,8 +249,8 @@ def _run_job(
 class _JobWatchdog:
     """Fail a job that overruns its wall clock so a waiting CI job unblocks.
 
-    A stuck Playwright call cannot be interrupted from another thread, so this
-    does not stop the work: it records the failure, and the browser restart
+    A stuck model request cannot be interrupted from another thread, so this
+    does not stop the work: it records the failure, and the backend retry
     logic clears the session afterwards.
     """
 
@@ -354,14 +346,14 @@ def _execute_job(
                     raise
                 finally:
                     detail = getattr(session, "last_detail", None)
-    except BrowserError as exc:
-        log.error(f"job {job.id} browser error: {exc}")
+    except BackendError as exc:
+        log.error(f"job {job.id} backend error: {exc}")
         queue.requeue_job(job.id, max_attempts=config.max_attempts)
         raise
     except ChatError as exc:
-        closed = as_browser_error(exc)
+        closed = backend_error(exc)
         if closed is not None:
-            log.error(f"job {job.id} browser error: {closed}")
+            log.error(f"job {job.id} backend error: {closed}")
             queue.requeue_job(job.id, max_attempts=config.max_attempts)
             raise closed from exc
         log.error(f"job {job.id} failed: {exc}")
@@ -370,9 +362,9 @@ def _execute_job(
         )
         return
     except Exception as exc:
-        closed = as_browser_error(exc)
+        closed = backend_error(exc)
         if closed is not None:
-            log.error(f"job {job.id} browser error: {closed}")
+            log.error(f"job {job.id} backend error: {closed}")
             queue.requeue_job(job.id, max_attempts=config.max_attempts)
             raise closed from exc
         log.exception(f"job {job.id} unexpected failure: {exc}")

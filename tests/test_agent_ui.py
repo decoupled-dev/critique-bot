@@ -502,8 +502,8 @@ class PromptToolkitTests(_Base):
         self.assertEqual(dict(agent_ui._state.active), {})
 
     def test_prompts_work_inside_a_running_event_loop(self) -> None:
-        # The web UI backend (Playwright's sync API) keeps a loop running in the main
-        # thread; prompt_toolkit's asyncio.run used to fail there with
+        # A caller may already run an asyncio loop in the main thread; prompt_toolkit's
+        # asyncio.run used to fail there with
         # "coroutine 'Application.run_async' was never awaited".
         import asyncio
         import warnings
@@ -626,11 +626,10 @@ class RunAgentTests(_Base):
             from critique_bot.project_home import init_bot_home
 
             self.home = init_bot_home(self.root)
-        from critique_bot.config import BotConfig, Selectors
+        from critique_bot.config import BotConfig
 
         self.config = BotConfig(
             url="https://chat.company.example/",
-            selectors=Selectors(prompt_input="textarea", assistant_messages=".markdown"),
             model="Model 5.5",
         )
 
@@ -647,7 +646,7 @@ class RunAgentTests(_Base):
             "critique_bot.engine.setup._open_shell_session", return_value=None
         ):
             return agent.run_agent(
-                self.config, self.home, "do it", max_rounds=None, output_dir=None, headed=False, **kwargs
+                self.config, self.home, "do it", max_rounds=None, output_dir=None, **kwargs
             )
 
     def test_ctrl_c_still_saves_the_transcript(self) -> None:

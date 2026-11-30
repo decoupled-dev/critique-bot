@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import unittest
 
-from critique_bot.welcome import ask_login, pick_role, pick_theme, render_roles, render_welcome
+from critique_bot.welcome import pick_role, pick_theme, render_roles, render_welcome
 
 
 class WelcomeTests(unittest.TestCase):
@@ -30,12 +30,6 @@ class WelcomeTests(unittest.TestCase):
 
     def test_escape_leaves_without_a_choice(self) -> None:
         self.assertIsNone(pick_theme(read_key=lambda: "cancel", write=lambda _text: None))
-
-    def test_login_prompt_defaults_to_yes(self) -> None:
-        self.assertTrue(ask_login(prompt=lambda _label: "", write=lambda _text: None))
-        self.assertTrue(ask_login(prompt=lambda _label: "y", write=lambda _text: None))
-        self.assertFalse(ask_login(prompt=lambda _label: "n", write=lambda _text: None))
-        self.assertFalse(ask_login(prompt=lambda _label: "no", write=lambda _text: None))
 
 
 class RoleScreenTests(unittest.TestCase):

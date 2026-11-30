@@ -86,7 +86,7 @@ class _Server:
 
 
 def _config(url: str) -> BotConfig:
-    return BotConfig(url=url, selectors=None, model="qwen-test", backend="local", local=LocalConfig(),
+    return BotConfig(url=url, model="qwen-test", backend="local", local=LocalConfig(),
                      reply_start_ms=5_000, reply_stall_ms=5_000, reply_max_ms=20_000)
 
 

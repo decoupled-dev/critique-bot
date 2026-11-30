@@ -21,7 +21,7 @@ curl -fsSL https://github.com/decoupled-dev/critique-bot/releases/latest/downloa
 Then, in any project folder:
 
 ```
-crit            # the coding agent; the first run asks how to reach the model
+crit            # the coding agent; the first run asks for the model server
 crit review     # review the current changes
 crit config     # see or change the settings
 ```
@@ -38,10 +38,6 @@ itself for your user without a question ("Installed crit <version> in <path> and
 your PATH."), then does what you asked. `CRIT_NO_AUTO_INSTALL=1` turns that off; the .deb's
 copy in /opt/crit never installs itself.
 
-If the page stays blank, it probably needs its sign-in site (or a site for
-its files). The log file `~/.crit/logs/crit.log` names each site crit blocked; allow the ones that belong to the service with
-`crit config --allow-host <site>`, or with the **Allow** buttons on the `crit setup` page.
-
 ## Release files
 
 Download from the repository's **Releases** page. Each release has:
@@ -55,8 +51,8 @@ Download from the repository's **Releases** page. Each release has:
 | `install.ps1`, `install.sh` | the one-line installers above |
 | `SHA256SUMS.txt` | checksums of every file |
 
-You need Microsoft Edge or Google Chrome installed (crit drives the browser that is already
-there), unless you use `"backend": "local"`.
+You need an OpenAI-compatible model server crit can reach (llama.cpp's `llama-server`, vLLM,
+LM Studio; see [local-models.md](local-models.md)).
 
 ## Check the download
 
@@ -150,8 +146,6 @@ readable by you only (0700; an owner-only ACL on Windows), created the first tim
 ```
 ~/.crit/
   config.json          your settings (0600); crit config --path prints it
-  browser-profile/     the signed-in browser (user_data_dir's default)
-  msedge-user-data/    only with "user_data_dir": "system"
   cache/               the saved copy of the config file, and other caches
   logs/crit.log        the log file (see below)
   projects/            project data (for example, the home folder's own, in projects/home/)
@@ -162,16 +156,12 @@ readable by you only (0700; an owner-only ACL on Windows), created the first tim
 Projects keep their own `.crit/` folder (settings, `AGENT.md`, skills, cache, sessions,
 history). A project's old `.bot/` folder is renamed to `.crit/` on first use; when both exist,
 `.crit` is used. The .deb's program stays in `/opt/crit` (apt manages it); your files still go
-in `~/.crit`. Settings from 1.0.x (`~/.config/critique-bot`, `%APPDATA%\critique-bot`) and the
-old browser profiles are moved in once; the log file notes the move. A profile the browser has
-open stays where it is, and the log file says so (sign in again, or close the browser and move
-it).
+in `~/.crit`. Settings from 1.0.x (`~/.config/critique-bot`, `%APPDATA%\critique-bot`) are moved
+in once; the log file notes the move.
 
-**The log file.** A normal run shows only questions (first-run setup, sign-in, approvals, and
-the blocked-site `Allow?` question when `"page_network"` is `"strict"`), the agent's own screen,
+**The log file.** A normal run shows only questions (first-run setup and approvals), the agent's own screen,
 install and uninstall results, and one plain line when crit cannot continue (`Problem: ...`, or
-`crit stopped: ... Details: ~/.crit/logs/crit.log`). Everything else (blocked-site notices, the
-project's role, which config file is used, the saved copy of the config file, file moves,
+`crit stopped: ... Details: ~/.crit/logs/crit.log`). Everything else (the project's role, which config file is used, the saved copy of the config file, file moves,
 warnings) goes only to `~/.crit/logs/crit.log`. The log file is always written, readable by you
 only, rotated at about 2 MB (3 files kept), and every line is redacted like outgoing messages.
 `--logs` also prints its lines on stderr.
@@ -183,14 +173,11 @@ file). The old `/etc/critique-bot/crit.json` and `%ProgramData%\critique-bot\cri
 still read when the new ones are missing. Otherwise it asks, one question at a time:
 
 ```
-How does crit reach the model?
-  1) Local model (a model server on this PC or the network)
-  2) Web UI (a page in the browser)
+Model server (ip:port):
 (Or use a config file: crit config --config-file PATH)
-Choose 1 or 2:
 ```
 
-**1, Local model.** `Model server (ip:port):` takes `192.168.1.50:8080`, `localhost:8080`, or
+`Model server (ip:port):` takes `192.168.1.50:8080`, `localhost:8080`, or
 a full `http(s)://host:port/path` (http when no scheme is given; the port is required then).
 crit checks it at once (`Checking http://... ...`) and says one of: `reachable, N models: ...`,
 `reachable, but it does not list models`, `refused: nothing is listening on ...`,
@@ -207,21 +194,13 @@ If the server answers 401 or 403, crit says `the server needs an API key` and as
 ask about the context window: with `local.num_ctx` at 0 it reads it from the server
 (llama.cpp or vLLM) and otherwise assumes 32768.
 
-**2, Web UI.** `url:` (https; plain http only for localhost), then
-`Model (Enter for the page's default):`, then the page elements, each with a starter guess
-that Enter accepts: message box, send button, stop button, replies, and (Enter to skip) the
-model picker, its identifier, and its options. A string that is plainly not CSS (an unclosed
-bracket or quote) is refused with one line. With a model but no model picker, one line says
-crit keeps the page's current model. Then: `Saved. To check the page elements against the
-real page: crit setup`. crit does not open `crit setup` by itself; run it when you like.
-
-Either way it then asks for company, customer, or project names to hide (Enter for none),
+It then asks for company, customer, or project names to hide (Enter for none),
 says that personal data (emails, phone numbers, card numbers, ...) is hidden too, prints
 `Saved to <path>.` and `Change any of this later with: crit config (see crit config --help)`,
 and carries on with your command. Ctrl+C at any question: `Stopped; nothing was written.`
 A double-click on `crit.exe` asks the same questions.
 
-The browser window opens once to sign in (Web UI). Every other project folder asks nothing: the
+Every other project folder asks nothing: the
 role for a project is picked from its files (the log file says which; `crit --role NAME`
 changes it), and the terminal style is asked once per user (`crit config --theme ID` changes it).
 
@@ -229,25 +208,20 @@ changes it), and the terminal style is asked once per user (`crit config --theme
 
 ```bash
 crit config --config-file /srv/team/crit.json                        # a config file for many people
-crit config --url https://ai.example.com/ --selector prompt_input=textarea --selector assistant_messages=.reply
 crit config --backend local --local-url 192.168.1.50:8080 --model qwen2.5-coder-14b   # allows that host too
 crit config --api-key                                                # the local server's API key (not shown; - reads stdin, none removes)
 crit config --redact "Acme, Globex"                                  # names to hide (--unredact removes)
-crit config --selector send_button=                                  # clears an optional page element
-crit config --check                                                  # does the server (or the page's site) answer?
+crit config --check                                                  # does the server answer?
 crit config                                                          # review the settings
 ```
 
 For rolling out one file to many people, see [config-file.md](config-file.md).
 
-Later, crit asks only when something is needed. If the page tries to reach another site
-(its CDN or sign-in host) that crit blocks, the log file names it; with `"page_network":
-"strict"` crit also asks once, after the current step, whether to allow it from the next start
-on (default No; only say yes if it belongs to the service).
-A command that needs your GitLab address asks for it once. Without a terminal (CI, the worker,
-an IDE) crit never asks; it names the `crit config --url ... --selector prompt_input=...
---selector assistant_messages=...` or `crit config --backend local --local-url http://IP:PORT`
-command to run instead and stops (exit 1).
+Later, crit asks only when something is needed: a command that needs your GitLab address asks
+for it once. Without a terminal (CI, the worker, an IDE) crit never asks; it names the
+`crit config --backend local --local-url http://IP:PORT` command to run instead and stops
+(exit 1). A config written for the removed web-page backend (`backend: browser`) stops with
+the same command named.
 
 Which file a command uses: `--config FILE`, else `CRIT_CONFIG`, else the config recorded
 for the project in `.crit/settings.json`, else an untracked `config.json` in the project root
@@ -259,15 +233,12 @@ else your user file. See [config.json.md](config.json.md) for every setting and 
 
 `crit config` shows these; the first run sets most of them:
 
-- `"url"`: the address of the AI service. With `"egress": "strict"` (the default) it is the only host crit and its
-  browser may reach, plus the hosts you list in `"allowed_hosts"`. A page that needs more
-  hosts (its own CDN or sign-in) gets a line in the log file naming the host; add it only if it
-  belongs to the service (crit asks, or `crit config --allow-host HOST`).
-- `"cdp_url"` must be empty: strict mode does not attach to a browser crit did not start.
+- `"url"`: the model server. With `"egress": "strict"` (the default) the conversation goes only
+  to a server on this PC, or to a host you list in `"allowed_hosts"`.
 - `"redact_terms"`: company, customer, and project names replaced with `[REDACTED:name]`
   before anything is sent. `"redact_pii": true` (the default) also removes emails, phone
   numbers, card numbers, and national ID numbers.
-- `"backend": "local"` keeps everything on the PC (a model server on localhost).
+- A server on localhost keeps everything on the PC.
 
 Messages in the terminal are plain sentences; diagnostics go to `~/.crit/logs/crit.log`
 (add `--logs` to any command to also see them on stderr).
@@ -275,7 +246,7 @@ Messages in the terminal are plain sentences; diagnostics go to `~/.crit/logs/cr
 ## Worker service (GitLab review runner, Linux)
 
 ```bash
-sudoedit /etc/crit/config.json        # url, selectors, gitlab.base_url, queue_dir
+sudoedit /etc/crit/config.json        # url, model, gitlab.base_url, queue_dir
 sudo systemctl enable --now crit-worker
 journalctl -u crit-worker -f
 ```
@@ -285,7 +256,7 @@ See [DEPLOY.md](../DEPLOY.md) and [gitlab-ci.md](gitlab-ci.md) for the runner se
 ## Uninstall
 
 `crit uninstall` asks nothing. It removes `~/.crit` (the program, the launcher, your settings,
-the sign-in browser profile, `msedge-user-data`, the cache, and the logs) but keeps
+the cache, the logs, and any browser profile an older version left there) but keeps
 `~/.crit/projects`, which holds project data. It also removes the 1.0.x layouts (see below),
 crit's PATH entries (the Windows user PATH; on Linux only the lines marked
 `# added by crit install` or `# added by critique-bot install` in `~/.profile`, `~/.bashrc`, and
@@ -293,7 +264,7 @@ crit's PATH entries (the Windows user PATH; on Linux only the lines marked
 `.bot`) folder. It ends with a line such as:
 
 ```
-crit is removed (settings, sign-in, and program). Project .crit folders were kept.
+crit is removed (settings and program). Project .crit folders were kept.
 ```
 
 **Windows:** Settings > Apps > Installed apps > crit > Uninstall, or run `crit uninstall`. The

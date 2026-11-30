@@ -16,10 +16,8 @@ policy, and the launch.
    with company-specific defaults, internal hostnames and possibly config files. A fresh
    history (squashed initial commit) is safer unless a full secret and identity scan comes
    back clean.
-3. **The web-chat backend** is a removable module (`critique_bot/webchat/`, optional extra)
-   since Stage 1. Decide before launch whether the public repo ships it, ships it as a
-   separate package, or leaves it out (driving third-party web UIs can conflict with those
-   services' terms). Leaving it out is deleting the folder.
+3. **The web-chat backend** was removed on 2026-11-30 (decisions.md): the public repo does
+   not ship it. Decided.
 4. **Company-specific integrations** (GitLab posting, the job queue, Jira): keep them as
    generic integrations (they are useful to everyone), with no company defaults.
 5. **Governance:** a single maintainer to start, CONTRIBUTING with a DCO sign-off, or a CLA.

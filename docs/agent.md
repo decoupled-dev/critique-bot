@@ -1,6 +1,6 @@
 # Use crit from any folder (Windows, Linux, macOS)
 
-`crit` is the local coding agent. This page installs it once from a clone, then makes `crit` work in every folder with one `config.json` and one signed-in browser profile. You type the task. You do not pass `--config` again.
+`crit` is the local coding agent. This page installs it once from a clone, then makes `crit` work in every folder with one `config.json`. You type the task. You do not pass `--config` again.
 
 The commands are a shortcut into the clone and its virtual environment. Leave both where they are. Moving or deleting the repo removes the command.
 
@@ -10,7 +10,7 @@ The repo ships a setup script for each OS. Each one is safe to re-run: every ste
 
 ### Linux and macOS
 
-You need Python 3.10 or newer (with `venv`; on Debian and Ubuntu that is the `python3-venv` package) and Microsoft Edge or Google Chrome. From the clone:
+You need Python 3.10 or newer (with `venv`; on Debian and Ubuntu that is the `python3-venv` package), and a model server crit can reach (see [local-models.md](local-models.md)). From the clone:
 
 ```bash
 scripts/setup-crit.sh
@@ -24,19 +24,15 @@ scripts/setup-crit.sh
 | `--proxy URL` | Send this proxy on every `pip install` (`--proxy URL`). Example: `http://username:password@10.1.2.3:8080`. A `uv` install uses the same URL through `HTTP_PROXY` and `HTTPS_PROXY`. |
 | `--with-index` | Also install the `[index]` extra (tree-sitter parsers). |
 | `--no-path` | Do not add the bin folder to `PATH`. |
-| `--skip-browser-check` | Do not look for Edge or Chrome. |
-| `--install-deps` | Linux: run `playwright install-deps` for the browser's system libraries. This may ask for `sudo`. |
 
 The script:
 
 1. Finds Python 3.10 or newer. When the only Python on `PATH` is older but the virtual environment already has a newer one, it uses that.
 2. Creates the virtual environment and runs `pip install -e .` in it (`pip install -e ".[index]"` with `--with-index`). With `--proxy`, every `pip install` is `pip install ... --proxy URL`, including the pip upgrade. A virtual environment without pip (for example one made by `uv`) gets pip from `ensurepip`, or the install runs through `uv pip` with that proxy in the environment.
-3. Checks that Edge or Chrome is installed. With `--install-deps` on Linux it also runs `playwright install-deps`.
-4. Copies `config.example.json` to the config file when that file is missing.
-5. Rewrites a relative `user_data_dir` in the config to an absolute path next to the config, so every folder uses the same signed-in profile.
-6. Writes `crit` into the bin folder. It always sets `CRIT_CONFIG` to that file, so mode words and subcommands still come first (`crit config`, `crit setup`, `crit review`).
-7. Adds the bin folder to `PATH` in the rc file of your login shell (`~/.zshrc` for zsh, `~/.bashrc` for bash, `~/.profile` otherwise), once, inside a marked block. `--no-path` skips this.
-8. Runs `crit --help` to check the install, then prints the next steps.
+3. Copies `config.example.json` to the config file when that file is missing.
+4. Writes `crit` into the bin folder. It always sets `CRIT_CONFIG` to that file, so mode words and subcommands still come first (`crit config`, `crit review`).
+5. Adds the bin folder to `PATH` in the rc file of your login shell (`~/.zshrc` for zsh, `~/.bashrc` for bash, `~/.profile` otherwise), once, inside a marked block. `--no-path` skips this.
+6. Runs `crit --help` to check the install, then prints the next steps.
 
 Open a new terminal afterwards, or `source` the rc file it names, so the `PATH` change applies.
 
@@ -65,7 +61,6 @@ powershell -ExecutionPolicy Bypass -File scripts\setup-crit.ps1
 | `-CaFile FILE` | Your company's root certificate, for a proxy that inspects HTTPS. pip, uv, npm, and Node trust it for this run. |
 | `-WithIndex` | Also install the `[index]` extra (tree-sitter parsers). |
 | `-NoPath` | Do not change the user `PATH`. |
-| `-SkipBrowserCheck` | Do not look for Edge or Chrome. |
 
 It does the same steps as the Linux script, writes `crit.cmd`, and puts the bin folder first on your user `PATH`. Open a new PowerShell window afterwards.
 
@@ -79,14 +74,14 @@ powershell -ExecutionPolicy Bypass -File scripts\setup-crit.ps1 -ProxyHost 10.1.
 
 ### After the script
 
-1. Pick the selectors and sign in. Use the config path the script printed:
+1. Point crit at your model server. Use the config path the script printed:
 
    ```bash
-   crit setup --config /path/to/critique-bot/config.json
+   crit config --config /path/to/critique-bot/config.json --local-url http://127.0.0.1:8080 --check
    ```
 
    ```powershell
-   crit setup --config C:\path\to\critique-bot\config.json
+   crit config --config C:\path\to\critique-bot\config.json --local-url http://127.0.0.1:8080 --check
    ```
 
 2. Check one reply:
@@ -125,52 +120,13 @@ crit ask --config config.json --prompt "Reply with exactly one word: PONG."
 crit ask --config config.json --prompt "Reply with exactly one word: PONG."
 ```
 
-The steps below leave that `config.json` and the signed-in browser profile where they are, and make `crit` available in every folder.
+The steps below leave that `config.json` where it is, and make `crit` available in every folder.
 
 Use the real path of your clone everywhere this page says `C:\path\to\critique-bot` (Windows) or `/path/to/critique-bot` (Linux and macOS). If the virtual environment folder is named `venv` rather than `.venv`, use that name in the paths below.
 
-On Linux you also need:
+On Linux you also need Python 3.10 or newer, and the `python3-venv` package on Debian and Ubuntu. macOS needs Python 3.10 or newer.
 
-- Python 3.10 or newer, and the `python3-venv` package on Debian and Ubuntu.
-- `microsoft-edge-stable`, or Google Chrome when Edge is not installed.
-- A desktop session (or SSH with X forwarding) for the first sign-in. That one run opens a visible browser window. Later runs are headless.
-- On a minimal server, the browser's system libraries: `playwright install-deps` from the venv (it may need `sudo`).
-
-macOS needs Python 3.10 or newer and Edge or Chrome. The login window opens on the desktop as usual.
-
-### 1. Point the profile at the login that just worked
-
-A relative `user_data_dir` such as `.edge-profile` is resolved from the folder you run the command in. From another folder that opens a new, unsigned profile.
-
-In the `config.json` that just returned PONG, set `user_data_dir` to the full path of the profile next to that file.
-
-Windows:
-
-```json
-"user_data_dir": "C:\\path\\to\\critique-bot\\.edge-profile"
-```
-
-In JSON, each backslash is written twice.
-
-Linux and macOS:
-
-```json
-"user_data_dir": "/path/to/critique-bot/.edge-profile"
-```
-
-Save the file. Confirm the folder is there:
-
-```powershell
-Test-Path C:\path\to\critique-bot\.edge-profile
-```
-
-```bash
-test -d /path/to/critique-bot/.edge-profile && echo yes
-```
-
-That prints `True` (PowerShell) or `yes` (bash) when the signed-in profile is in place.
-
-### 2. Add a crit command that always uses this config
+### 1. Add a crit command that always uses this config
 
 `pip install -e .` wrote `crit` into the venv (`.venv\Scripts\crit.exe` on Windows, `.venv/bin/crit` on Linux and macOS). Calling it directly still expects `--config` on the first task in each folder. A small wrapper in front of it sets `CRIT_CONFIG` for you.
 
@@ -205,9 +161,9 @@ EOF
 chmod +x "$bin/crit"
 ```
 
-`crit` always uses the file from the PONG check through `CRIT_CONFIG`, so `crit setup`, `crit review`, and the other mode words and subcommands work too. `worker` and `submit` still take `--config` when you run them.
+`crit` always uses the file from the PONG check through `CRIT_CONFIG`, so `crit review` and the other mode words and subcommands work too. `worker` and `submit` still take `--config` when you run them.
 
-### 3. Put that folder on PATH
+### 2. Put that folder on PATH
 
 Windows:
 
@@ -229,7 +185,7 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 
 Open a new terminal. Deactivate the venv first if it is active in that terminal; an active venv puts its own `crit`, without the config, ahead of the wrapper.
 
-### 4. Check the command
+### 3. Check the command
 
 ```powershell
 Get-Command crit
@@ -243,7 +199,7 @@ crit --help
 
 `Get-Command` should show `...\AppData\Local\crit\bin\crit.cmd`. `command -v` should show `~/.local/bin/crit` as a full path.
 
-### 5. Run it in another folder
+### 4. Run it in another folder
 
 ```powershell
 mkdir C:\agent-test
@@ -259,13 +215,9 @@ crit
 crit "create a hello.txt file that says hello"
 ```
 
-The first `crit` creates `.crit` in that folder (settings, a symbol index, and a sessions folder), picks the role crit plays in this project from its files (see [Roles](#roles); the log file `~/.crit/logs/crit.log` says which), asks which text style looks right (once per user), then asks you to sign in. When the profile from step 1 is already signed in, it prints `Already signed in.` and goes on. Otherwise it opens a normal browser window for the login: no automation, no extra command-line flags, and no network filter, so Google and Microsoft sign-in work and there is no "unsupported command-line flag" bar. Close the window when you are signed in. If the page later shows a **Log in** button, crit notes in the log file that it is not signed in: a signed-out session may answer with a smaller model and return empty replies to the tool instructions. An empty folder is enough. `crit init` rebuilds the index later. An existing `.crit/settings.json` is left as it is. A project's old `.bot/` folder is renamed to `.crit/` on first use; when both exist, `.crit` is used. When the project is your home folder itself, its data lives in `~/.crit/projects/home/` instead.
+The first `crit` creates `.crit` in that folder (settings, a symbol index, and a sessions folder), picks the role crit plays in this project from its files (see [Roles](#roles); the log file `~/.crit/logs/crit.log` says which), and asks which text style looks right (once per user). An empty folder is enough. `crit init` rebuilds the index later. An existing `.crit/settings.json` is left as it is. A project's old `.bot/` folder is renamed to `.crit/` on first use; when both exist, `.crit` is used. When the project is your home folder itself, its data lives in `~/.crit/projects/home/` instead.
 
-The task uses the url, selectors, and browser profile from the clone's `config.json`. Tasks stay headless. Add `--headed` when you want the window on a later task:
-
-```bash
-crit --headed "create a hello.txt file that says hello"
-```
+The task uses the model server from the clone's `config.json`.
 
 Later tasks from the same folder, or from any other folder after the first `crit` there, are the task text alone:
 
@@ -320,7 +272,7 @@ Each session opens with a box that shows the folder, model (and, for a local mod
 
 While tools run, a status line counts them and the time, for example `✻ Running 1 shell command… (2m 14s · ctrl+c to interrupt)` or `Reading 3 files, searching 1 pattern…`, with the last lines of a command's output above it. Each tool step then prints one line such as `● Read(src/app.py)` with the result under it, `⎿  Read 120 lines`. Edits show a short numbered diff, and commands show the exit code, time, and the first lines of output. While the model is replying, a line such as `✻ Thinking… (23s · ctrl+c to interrupt)` counts the seconds.
 
-Ctrl+C during a task ends that task as INTERRUPTED. It stops the running command and every process it started, stops background commands, and clicks the page's stop control so the half-written reply does not mix into the next one. The session stays open for the next task. If the page is still writing a reply when the next message goes out, crit waits for it to finish, or stops it after about 20 seconds. Both depend on [`selectors.stop_button`](config.json.md#stop_button).
+Ctrl+C during a task ends that task as INTERRUPTED. It stops the running command and every process it started, stops background commands, and closes the streaming request so the half-written reply does not mix into the next one. The session stays open for the next task.
 
 ### How a task runs
 
@@ -423,7 +375,7 @@ Every command is listed by `/commands` and saved in `.crit/sessions/<id>/agent.j
 
 The main conversation stays sharp when it stays small. A part of a task whose details the main conversation does not need can go to a **helper conversation**: a fresh conversation that does that part and sends back only a short report. The main conversation (the coordinator) calls the `delegate` tool with a self-contained brief, for example "find where the camera is opened and report the file, the class, and the line", "read `PaymentService.kt` and summarize how retries work", "add the permission to `AndroidManifest.xml`", or "run the unit tests and report only the failures". The files a helper reads and the output it sees never land in the main conversation; only its report does. Several briefs run at the same time when the parts do not depend on each other.
 
-- **Every brief starts a fresh conversation.** A helper tab opens on its first brief and stays open, but each new brief starts a new conversation in it, with the instructions in front, so nothing of an earlier brief carries over.
+- **Every brief starts a fresh conversation** with the model server, with the instructions in front, so nothing of an earlier brief carries over.
 - **The conversations cannot see each other.** crit is what they share. Every helper works on the same folder through crit's tools, and its final report goes back to the coordinator as the result of the `delegate` call.
 - **Each file has one owner.** A brief lists the files that helper may change, and crit refuses an edit to any other file. Two helpers never get the same file, and a brief with no files is read only.
 - **Helpers only read.** Helpers cannot ask you anything, so they run only read-only commands, and only in auto mode (in ask, edits, and plan mode each command waits for your yes, so helpers run none): no builds or tests, no fetches, no secret files, nothing outside the workspace. The coordinator runs builds and tests itself after the reports.
@@ -431,26 +383,25 @@ The main conversation stays sharp when it stays small. A part of a task whose de
 - **One approval.** In ask mode the split is approved once, for the files it lists. A read-only split runs without asking, also in plan mode, so planning can investigate several places at once.
 - The status line shows `Running 2 helper chats…` with each helper's current step.
 
-`"helper_sessions"` in `.crit/settings.json` sets how many helper conversations may run at once (default 2, at most 4, 0 turns it off). Each helper's conversation counts against the same account limits. With the browser backend, helpers need its remote debugging, which crit turns on for its own browser; with no remote debugging, the task runs in one conversation and `delegate` says so. With a local model, helpers are plain extra conversations with the server.
+`"helper_sessions"` in `.crit/settings.json` sets how many helper conversations may run at once (default 2, at most 4, 0 turns it off). Each helper is a plain extra conversation with the server, so it uses one of the server's parallel slots (`llama-server --parallel`).
 
 ### Long sessions and replies that never come
 
-**A reply that never comes.** crit waits for a reply as long as it shows signs of life, not for a fixed time. A thinking model that shows "generating" for minutes before writing is left alone, up to 10 minutes. These cases count as no reply:
+**A reply that never comes.** crit waits for a streamed reply as long as chunks keep arriving, not for a fixed time. These cases count as no reply:
 
-- **The send did not go out.** No reply and no generating signal within 60 seconds while the prompt is still in the input box. crit sends it once more.
-- **The page does not answer.** No reply 60 seconds after a send that went out.
+- **The server does not answer.** No first chunk 60 seconds after the request (`reply_start_ms`).
 - **The reply stalled.** It started, then nothing for 90 seconds.
-- **The page returned an empty reply, or showed its own error.**
+- **The server returned an empty reply, or an error.**
 
-crit then stops whatever the page is still writing and tries again: once in the same conversation when nothing was answered yet, then in a **new conversation** that gets the instructions, a summary of the task (files read and changed, the to-do list, the last command and its output), and the message it was waiting on. A reply that started and then stalled leaves a half-written answer in the conversation, so that retry goes to a new conversation at once. A broken conversation therefore cannot block the task. The timing settings are in [`docs/config.json.md`](config.json.md#waiting-for-a-reply).
+crit then stops whatever the server is still sending and tries again: once in the same conversation when nothing was answered yet, then in a **new conversation** that gets the instructions, a summary of the task (files read and changed, the to-do list, the last command and its output), and the message it was waiting on. A reply that started and then stalled leaves a half-written answer in the conversation, so that retry goes to a new conversation at once. A broken conversation therefore cannot block the task. The timing settings are in [`docs/config.json.md`](config.json.md#waiting-for-a-reply).
 
-**A conversation that keeps going wrong.** A conversation on a web page that has been pushed through a few retries often stays bad: replies come back cut off, the format breaks, simple steps fail, while the same step works at once in a fresh conversation. crit keeps a short health record of the last six replies and leaves the conversation when:
+**A conversation that keeps going wrong.** A conversation that has been pushed through a few retries often stays bad: replies come back cut off, the format breaks, simple steps fail, while the same step works at once in a fresh conversation. crit keeps a short health record of the last six replies and leaves the conversation when:
 
 - three of the last six replies were bad (cut off, retried, made-up results, broken tool format, a refusal, or the task handed back), even with good replies between them;
 - a reply was cut off twice in the same conversation (the first time, the same conversation is asked for the rest);
 - the model breaks the tool format twice in a row.
 
-**A long session.** A conversation on a web page slows down and forgets early instructions as it grows. In the middle of a task crit starts a new conversation when any of these happens, and a new task starts in a new conversation at half of each:
+**A long session.** A conversation slows down and forgets early instructions as it grows. In the middle of a task crit starts a new conversation when any of these happens, and a new task starts in a new conversation at half of each:
 
 - the conversation holds about 120,000 characters (`compact_after_chars`);
 - it has had 30 messages (`compact_after_turns`);
@@ -458,9 +409,9 @@ crit then stops whatever the page is still writing and tries again: once in the 
 
 Before moving, crit asks the old conversation for a **handoff note** in its own words: the task, what it learned about the code (files, symbols, line numbers), what it changed and why, what is left, and what failed. The new conversation gets the instructions, crit's summary of the task, that note, the message in progress, and a list of the earlier tasks of the session with the files each one changed. At a task boundary only the list is needed. `"handoff_notes": false` skips the note and saves one round trip.
 
-### Use a local model instead of the web page
+### The model server
 
-The model behind crit is an adapter chosen by `backend` in `config.json`. `browser` (the default) drives the web page in Edge. `local` calls a model behind an OpenAI-compatible server, such as Qwen or Gemma in llama.cpp's `llama-server` (or LM Studio, vLLM). The agent, the roles, the skills, the modes, and the review commands are the same with both; only the way a message reaches the model changes.
+crit calls a model behind an OpenAI-compatible server, such as Qwen or Gemma in llama.cpp's `llama-server` (or LM Studio, vLLM), on this PC or on the network.
 
 ```bash
 llama-server -m models/qwen2.5-coder-14b-instruct-q4_k_m.gguf --port 8080 -c 32768
@@ -468,7 +419,7 @@ crit configure          # local, this PC, port 8080, pick the model
 crit "explain the build setup"
 ```
 
-With a local model there is no sign-in step and no browser window. The header shows the model and where it runs (`qwen2.5-coder-14b · local at 127.0.0.1:8080`). The first run still picks the role and, once per user, asks for the text style. Helper tabs (`delegate`) work: each helper is its own conversation with the server. Starting a new conversation is immediate, and a reply that stops arriving is retried the same way as a page that stops answering.
+The header shows the model and where it runs (`qwen2.5-coder-14b · local at 127.0.0.1:8080`). The first run still picks the role and, once per user, asks for the text style. Helper conversations (`delegate`) are their own conversations with the server. Starting a new conversation is immediate, and a reply that stops arriving is retried as above.
 
 A local model has a smaller context window than a hosted one, so crit sends smaller tool results (`num_ctx / 2` characters) and, instead of starting new conversations by size, compacts the conversation when it nears the window: old tool results are masked, then older turns summarized ([sessions.md](sessions.md#compaction-model-api-backends)). crit never asks for the context size: with `local.num_ctx` at 0 it reads it from the server (llama.cpp: `GET /props`, `default_generation_settings.n_ctx`; vLLM: `GET /v1/models`, `max_model_len`), and when the server does not say, it assumes 32768. Set `local.num_ctx` in `config.json` to override it with the size the server was started with (`llama-server -c`); `compact_after_chars` and `max_result_chars` in `.crit/settings.json` still override these defaults. Nothing leaves the PC: the server must be on localhost unless its host is in `allowed_hosts`. Keys and limits: [`config.json.md`](config.json.md#local-model-backend-local).
 
@@ -476,15 +427,11 @@ A server that needs an API key (a 401 or 403 when crit checks it) makes the firs
 
 ### Privacy
 
-Only the conversation with the url leaves this PC. With `backend: local` nothing leaves it at all: the model is called on localhost, and a model on another machine must be opted into through `allowed_hosts`. The browser is filtered to the url's hosts on every channel (page loads, WebSockets, popups, service workers, WebRTC), `web_fetch` is off unless turned on, commands that can send data out do not run, tool telemetry is off, and known secrets are redacted before a message goes to the service. Builds may still download dependencies unless `"offline": true`. Details and limits: [security.md](security.md).
+Only the conversation with the model server leaves crit. With a server on this PC nothing leaves the PC at all; a model on another machine must be opted into through `allowed_hosts`. `web_fetch` is off unless turned on, commands that can send data out do not run, tool telemetry is off, and known secrets are redacted before a message goes to the service. Builds may still download dependencies unless `"offline": true`. Details and limits: [security.md](security.md).
 
-### How replies are read
-
-crit reads each reply from the page with its whitespace intact. The browser's `innerText` collapses runs of spaces and tabs in a paragraph, which used to strip the indentation from every `old_string`, `new_string`, and written file. The reader keeps text exactly as the model wrote it, keeps code blocks verbatim (without the language label and Copy button), and puts back the backticks of inline code. When the reply selector matches a whole turn and the markdown inside it, only the markdown is read, so an "Assistant said:" heading is never taken for the reply.
+### How edits are checked
 
 Edits and whole-file rewrites of XML (`.xml`, layouts, `AndroidManifest.xml`, `.csproj`, `.svg`, ...) are checked like Python and JSON: a change that would make a well-formed file malformed (an unescaped `&`, a mismatched tag, a missing `xmlns:android`) is not applied, and the model gets the line and the reason. Line endings (CRLF), a BOM, and the encoding of the file are kept.
-
-Environment switches: `CRIT_NO_SANDBOX=1` adds `--no-sandbox` (needed only on Linux as root or in a container, where crit adds it by itself); `CRIT_LEAN_HEADLESS=0` keeps images and fonts in headless runs.
 
 ### Skills
 
@@ -553,7 +500,7 @@ On Linux and macOS the same lines use `./gradlew`.
 | --- | --- |
 | `check_command` | The finish line after a real edit. A `Test with:` or `Test command:` line in `AGENT.md` is used when this key is absent; this key wins when both are set. A non-zero exit sends the output back to the model, up to two times. If it still fails, the task ends as FAILED. When the task ends, the program prints the on-disk diff once. Example: `".\\gradlew.bat testDebugUnitTest"` or `"./gradlew testDebugUnitTest"`. |
 | `max_result_chars` | Characters per tool-result message sent to the model. The default is 20000 or `max_prompt_chars` from `config.json`, whichever is smaller; with a local model, `num_ctx / 2`. Smaller results keep the conversation sharp for longer. Values under 4000 are ignored. |
-| `seed_instructions` | Set to `false` when the tool instructions already live in a project on the AI service (see below). The first task then goes out with only the environment and project notes in front of it. |
+| `seed_instructions` | Set to `false` when the model already has the tool instructions (for example in a server-side system prompt). The first task then goes out with only the environment and project notes in front of it. |
 | `theme` | Text style chosen on the welcome screen: `auto`, `dark`, `light`, `dark-colorblind`, `light-colorblind`, `dark-ansi`, or `light-ansi`. The session screen uses the same colors. `/theme` changes it. |
 | `permissions` | The starting mode: `"ask"` (the default), `"edits"`, `"auto"` (like `--yes`), or `"plan"`. See [Modes](#modes). |
 | `confirm_risky` | `false` lets auto mode run risky commands (a broad delete, `git reset --hard`, a push, a flash) without asking. Default `true`. |
@@ -585,7 +532,7 @@ On Linux and macOS the same lines use `./gradlew`.
 | `edit_format` | `patch` (or `apply_patch`) offers the `apply_patch` tool; otherwise it is left out. A model profile can set it too. |
 | `compact_after_chars` | When the conversation holds about this many characters, crit starts a new conversation in the middle of a task; a new task starts in a new conversation at half of it (see [Long sessions and replies that never come](#long-sessions-and-replies-that-never-come)). Default 120000, or `num_ctx × 2` with a local model; values under 10000 are ignored. |
 | `compact_after_turns` | Start a new conversation after this many messages in one conversation (half of it between tasks). Default 30; at least 5. |
-| `compact_after_minutes` | Start a new conversation after it has been open this many minutes. Default 60; at least 5. Web chat only: a local model is compacted by context pressure instead (`compaction_*` keys, see [sessions.md](sessions.md#compaction-model-api-backends)). |
+| `compact_after_minutes` | Start a new conversation after it has been open this many minutes. Default 60; at least 5. When the server reports its context window, crit compacts by context pressure first (`compaction_*` keys, see [sessions.md](sessions.md#compaction-model-api-backends)); these limits are the fallback. |
 | `session_log` | `false`: do not keep an event log for new sessions (no `crit resume` / `fork` for them). Default on. |
 | `sessions_keep_days`, `sessions_keep` | What `crit sessions prune` keeps: 30 days and 200 sessions by default. |
 | `slot_pinning` | llama.cpp: send each session to one slot (`id_slot`) so its prompt cache stays warm. Default on when the server is llama.cpp; `false` turns it off; a number is the slot count. |
@@ -593,16 +540,6 @@ On Linux and macOS the same lines use `./gradlew`.
 | `memory` | Project memory ([memory.md](memory.md)): `full` (default) recalls a hunch at each task's start and records what each task did; `recall` only reads; `off` turns it off (`--no-memory` for one run). `memory_budget` (tokens, default 600), `memory_untrusted`, `memory_cards` (`extractive` or `model`) tune it. |
 | `handoff_notes` | `false` skips asking the old conversation for a handoff note before moving to a new one. Default `true`. |
 | `reply_retries` | How many times a failed, empty, or missing reply is retried before the task ends. The first retry goes to the same conversation when nothing was answered yet; a stalled reply, an unhealthy conversation, and every later retry go to a new conversation with a summary of the task. Default 3. |
-
-### Keep the instructions in a project
-
-The tool protocol is long. Sending it as the first message works, but the model can lose track of it in a long conversation. If your company's AI service has projects or custom assistants with their own instructions, one keeps it pinned:
-
-1. In the service, create a project (or assistant) and paste the `<<<SYSTEM>>>` section of `prompts/agent.txt` into its instructions.
-2. Point `url` in `config.json` at that project.
-3. Set `"seed_instructions": false` in `.crit/settings.json`.
-
-`/new` and compaction open an empty conversation inside the same project: a conversation link such as `https://ai.example.com/g/g-x/c/abc` becomes `https://ai.example.com/g/g-x`.
 
 ### Tools
 
@@ -669,8 +606,7 @@ Windows:
 | --- | --- |
 | `C:\path\to\critique-bot\` | Checkout. The commands run code from here. |
 | `C:\path\to\critique-bot\.venv\` | The install from `pip install -e .`. |
-| `C:\path\to\critique-bot\config.json` | The url and selectors. The `crit` command passes this every time. |
-| `C:\path\to\critique-bot\.edge-profile\` | Signed-in browser session. `user_data_dir` points here with a full path. |
+| `C:\path\to\critique-bot\config.json` | The model server's url and the model. The `crit` command passes this every time. |
 | `%LOCALAPPDATA%\crit\bin\` | `crit.cmd` on your user `PATH`. |
 | `C:\some-project\.crit\` | Per-project settings, index, history, undo copies, and sessions, created the first time you run `crit` there. |
 
@@ -680,7 +616,6 @@ Linux and macOS:
 | --- | --- |
 | `/path/to/critique-bot/` | Checkout. The commands run code from here. |
 | `/path/to/critique-bot/.venv/` | The install from `pip install -e .`. |
-| `/path/to/critique-bot/config.json` | The url and selectors. The `crit` command passes this every time. |
-| `/path/to/critique-bot/.edge-profile/` | Signed-in browser session. `user_data_dir` points here with a full path. |
+| `/path/to/critique-bot/config.json` | The model server's url and the model. The `crit` command passes this every time. |
 | `~/.local/bin/` | the `crit` wrapper on your `PATH` (set in `~/.bashrc` or `~/.zshrc`). |
 | `~/some-project/.crit/` | Per-project settings, index, history, undo copies, and sessions, created the first time you run `crit` there. |

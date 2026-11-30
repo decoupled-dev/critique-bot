@@ -76,7 +76,7 @@ def _tool_setup(
     if native_ok and raw in {"", "auto"}:
         fmt = TOOL_FORMAT_NATIVE
     elif fmt == TOOL_FORMAT_NATIVE and not native_ok:
-        fmt = TOOL_FORMAT_OPENAI  # the web chat has no native tool calls
+        fmt = TOOL_FORMAT_OPENAI  # the server or profile does not take native tool calls
     minimal = str(settings.get("tool_set") or "").strip().lower() == "minimal"
     names = list(only) if only is not None else list(MINIMAL_TOOLS if minimal else ALLOWED_TOOLS)
     if helpers < 1 and "delegate" in names:
@@ -142,9 +142,7 @@ PATCH_FORMATS = frozenset({"apply_patch", "patch"})
 
 
 def _profile_settings(config: BotConfig) -> dict[str, Any]:
-    """The model profile's values for the loop (a local model; the web chat has no profile)."""
-    if not getattr(config, "is_local", False):
-        return {}
+    """The model profile's values for the loop."""
     try:
         profile = model_api.model_profile(config)
     except Exception as exc:  # a profile helps; it must never stop a session
@@ -163,9 +161,9 @@ def _loop_settings(config: BotConfig, settings: dict[str, Any]) -> dict[str, Any
     """The settings the loop reads: the model profile's values under the settings file's, and
     chat-size defaults that fit a local model's context window.
 
-    The browser defaults (a 300000-character chat, 40000-character tool results) assume a
-    hosted model with a large context. A local model has ``local.num_ctx`` tokens; a chat
-    bigger than that is silently truncated, so a new chat starts well before that.
+    The loop's built-in defaults (a 300000-character chat, 40000-character tool results) assume
+    a large context. A local model has ``local.num_ctx`` tokens; a chat bigger than that is
+    silently truncated, so a new chat starts well before that.
     """
     profile = _profile_settings(config)
     num_ctx = model_api.context_tokens(config)

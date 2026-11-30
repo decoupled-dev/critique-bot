@@ -8,13 +8,11 @@ Automates the manual steps in docs/agent.md:
   1. finds Python 3.10 or newer (py -3, then python / python3; the Microsoft
      Store python.exe stub is skipped),
   2. creates the virtual environment and runs pip install -e,
-  3. checks for Microsoft Edge or Google Chrome,
-  4. creates config.json from config.example.json if missing, rewrites a
-     relative user_data_dir to a full path next to the config file, and adds
+  3. creates config.json from config.example.json if missing, and adds
      names to hide (-RedactTerms, or asked for on a new config),
-  5. writes crit.cmd into BinDir,
-  6. puts BinDir first on the user PATH (and in this session),
-  7. runs crit --help through the new command,
+  4. writes crit.cmd into BinDir,
+  5. puts BinDir first on the user PATH (and in this session),
+  6. runs crit --help through the new command,
 Behind a proxy, pass -ProxyHost and -ProxyPort (and -ProxyUser; the password
 is asked for, or taken from -ProxyPassword / CRIT_PROXY_PASSWORD). The proxy
 is used by pip, uv, and npm for this run only: it is
@@ -64,9 +62,6 @@ Also install the [index] extra (tree-sitter parsers).
 .PARAMETER NoPath
 Do not change the user PATH.
 
-.PARAMETER SkipBrowserCheck
-Do not look for Microsoft Edge / Google Chrome.
-
 .PARAMETER RedactTerms
 Company, customer, or project names to hide from the service, comma-separated,
 for example "Acme Corp,Globex". They are added to redact_terms in config.json
@@ -101,6 +96,7 @@ param(
     [string]$CaFile = "",
     [switch]$WithIndex,
     [switch]$NoPath,
+    # Ignored since the web-chat backend was removed; kept so older command lines still work.
     [switch]$SkipBrowserCheck,
     [string]$RedactTerms = ""
 )
@@ -299,7 +295,7 @@ function Get-PipPin([string]$ConstraintsPath) {
 function Get-WrapperText([string]$Exe, [string]$ConfigPath) {
     $exeQ = '"' + $Exe.Replace("%", "%%") + '"'
     if ($ConfigPath) {
-        # CRIT_CONFIG (not --config) so subcommands still come first: crit config, crit setup.
+        # CRIT_CONFIG (not --config) so subcommands still come first: crit config.
         $line = "setlocal`r`n" + 'set "CRIT_CONFIG=' + $ConfigPath.Replace("%", "%%") + '"' + "`r`n" + $exeQ + ' %*'
     } else {
         $line = $exeQ + " %*"
@@ -363,19 +359,6 @@ with open(path, encoding="utf-8-sig") as fh:
     data = json.load(fh)
 if not isinstance(data, dict):
     sys.exit(f"ERROR: {path} is not a JSON object")
-raw = data.get("user_data_dir")
-value = raw.strip() if isinstance(raw, str) else ""
-if value.lower() in ("system", "default"):
-    print(f"    user_data_dir is {value!r} (dedicated Edge profile); left as is")
-elif value and os.path.isabs(os.path.expanduser(value)):
-    print(f"    user_data_dir is already absolute: {value}")
-else:
-    base = os.path.dirname(os.path.abspath(path))
-    new = os.path.normpath(os.path.join(base, value or ".edge-profile"))
-    data["user_data_dir"] = new
-    changed = True
-    print(f"    user_data_dir: {raw!r} -> {new!r}")
-
 new_terms = [item.strip() for item in terms_arg.split(",") if item.strip()]
 if new_terms:
     existing = data.get("redact_terms")
@@ -522,13 +505,13 @@ function Invoke-Setup {
                 Write-Info "this venv has no pip; using uv pip instead"
             }
         }
-        # [webchat]: the web UI backend (Playwright); [index]: tree-sitter code index.
-        $target = "$repo[webchat]"
+        # [index]: tree-sitter code index.
+        $target = $repo
         if ($WithIndex) {
-            $target = "$repo[webchat,index]"
-            Write-Step "Installing crit with the [webchat,index] extras (pip install -e)"
+            $target = "$repo[index]"
+            Write-Step "Installing crit with the [index] extra (pip install -e)"
         } else {
-            Write-Step "Installing crit with the [webchat] extra (pip install -e)"
+            Write-Step "Installing crit (pip install -e)"
         }
         # Exact dependency versions (constraints.txt), so nothing unreviewed is installed.
         $pins = @()
@@ -562,47 +545,7 @@ function Invoke-Setup {
         }
     }
 
-    # 3. Browser
-    if ($SkipBrowserCheck) {
-        Write-Step "Skipping browser check (-SkipBrowserCheck)"
-    } else {
-        Write-Step "Checking for Microsoft Edge or Google Chrome"
-        $found = $null
-        $appPaths = @()
-        foreach ($exe in @("msedge.exe", "chrome.exe")) {
-            foreach ($root in @("HKCU:\SOFTWARE", "HKLM:\SOFTWARE", "HKLM:\SOFTWARE\WOW6432Node")) {
-                $appPaths += "$root\Microsoft\Windows\CurrentVersion\App Paths\$exe"
-            }
-        }
-        foreach ($key in $appPaths) {
-            $item = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
-            if ($item -and ($item.PSObject.Properties.Name -contains "(default)")) {
-                $candidate = ([string]$item."(default)").Trim('"')
-                if ($candidate -and (Test-Path -LiteralPath $candidate)) { $found = $candidate; break }
-            }
-        }
-        if (-not $found) {
-            $pf86 = ${env:ProgramFiles(x86)}
-            $candidates = @()
-            foreach ($base in @($pf86, $env:ProgramFiles, $env:LOCALAPPDATA)) {
-                if (-not $base) { continue }
-                $candidates += Join-Path $base "Microsoft\Edge\Application\msedge.exe"
-                $candidates += Join-Path $base "Google\Chrome\Application\chrome.exe"
-            }
-            foreach ($candidate in $candidates) {
-                if (Test-Path -LiteralPath $candidate) { $found = $candidate; break }
-            }
-        }
-        if ($found) {
-            Write-Info "found $found"
-        } else {
-            Write-Warn "neither Microsoft Edge nor Google Chrome was found."
-            Write-Host "  Install Edge:   winget install --id Microsoft.Edge"
-            Write-Host "  or Chrome:      winget install --id Google.Chrome"
-        }
-    }
-
-    # 4. Config
+    # 3. Config
     Write-Step "Preparing config $configPath"
     $configDir = Split-Path -Parent $configPath
     if (-not (Test-Path -LiteralPath $configDir)) { New-Item -ItemType Directory -Force -Path $configDir | Out-Null }
@@ -613,7 +556,7 @@ function Invoke-Setup {
         Copy-Item -LiteralPath (Join-Path $repo "config.example.json") -Destination $configPath
         $configCreated = $true
         Write-Info "created $configPath from config.example.json"
-        Write-Info "set the url next (crit config, below)"
+        Write-Info "point it at your model server next (crit config, below)"
     }
     $terms = $RedactTerms
     if (-not $RedactTermsGiven -and $configCreated -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
@@ -625,19 +568,19 @@ function Invoke-Setup {
     [IO.File]::WriteAllText($tmpScript, $ConfigScript, (New-Object Text.UTF8Encoding $false))
     try {
         if ((Invoke-Native $venvPython @($tmpScript, $configPath)) -ne 0) {
-            Stop-Setup "could not update user_data_dir or redact_terms in $configPath"
+            Stop-Setup "could not update redact_terms in $configPath"
         }
     } finally {
         Remove-Item -LiteralPath $tmpScript -ErrorAction SilentlyContinue
         Remove-Item Env:CRIT_SETUP_REDACT_TERMS -ErrorAction SilentlyContinue
     }
 
-    # 5. Wrappers
+    # 4. Wrappers
     Write-Step "Writing commands into $binPath"
     New-Item -ItemType Directory -Force -Path $binPath | Out-Null
     Write-Wrapper (Join-Path $binPath "crit.cmd") (Get-WrapperText (Join-Path $scripts "crit.exe") $configPath)
 
-    # 6. PATH
+    # 5. PATH
     $pathChanged = $false
     if ($NoPath) {
         Write-Step "Not changing PATH (-NoPath); add $binPath to PATH yourself"
@@ -668,7 +611,7 @@ function Invoke-Setup {
     # This session: put BinDir first so the check below and next commands use it.
     $env:Path = Get-MergedPath $env:Path $binPath
 
-    # 7. Verify
+    # 6. Verify
     $critCmd = Join-Path $binPath "crit.cmd"
     Write-Step "Checking $critCmd --help"
     if ((Invoke-Native $critCmd @("--help") -Quiet) -ne 0) {
@@ -676,15 +619,15 @@ function Invoke-Setup {
     }
     Write-Info "OK"
 
-    # 8. Next steps
+    # 7. Next steps
     Write-Step "Done. Next steps:"
     if ($pathChanged) {
         Write-Info "0. Open a new PowerShell window (this one already has the new PATH)"
     } elseif ($NoPath) {
         Write-Info "0. Put $binPath on PATH"
     }
-    Write-Info "1. Set the url, and any company names to keep out of the conversation (crit uses $configPath):"
-    Write-Info "     crit config --url https://ai.example.com/ --redact `"Your Company`" ; crit setup   (or: crit config --backend local)"
+    Write-Info "1. Point crit at your model server, and set any company names to keep out of the conversation (crit uses $configPath):"
+    Write-Info "     crit config --backend local --local-url http://127.0.0.1:8080 --redact `"Your Company`""
     Write-Info "2. Check a one-word reply:"
     Write-Info "     crit ask --prompt `"Reply with exactly one word: PONG.`""
     Write-Info "3. Use crit in any project:"

@@ -417,7 +417,6 @@ class SessionHandle:
                 first,
                 max_rounds=self.max_rounds,
                 output_dir=None,
-                headed=self.engine.headed,
                 approve_mode=self.mode,
                 role=self.role,
                 resume=self.id if self._resume else None,
@@ -473,10 +472,9 @@ def _check_reply(kind: str, reply: Any) -> dict[str, Any]:
 class Engine:
     """The sessions of one project (``home``) on one model configuration."""
 
-    def __init__(self, config: BotConfig, home: BotHome, *, headed: bool = False) -> None:
+    def __init__(self, config: BotConfig, home: BotHome) -> None:
         self.config = config
         self.home = home
-        self.headed = headed
         self._lock = threading.Lock()
         #: Held while a logged session is opened, so two clients cannot open it twice.
         self._open_lock = threading.RLock()

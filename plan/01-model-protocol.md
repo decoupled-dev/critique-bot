@@ -1,7 +1,7 @@
-# Stage 1: Model protocol (web chat as a removable module, structured turns, native tool calls, many local models)
+# Stage 1: Model protocol (web chat removed, structured turns, native tool calls, many local models)
 
 ## Goal
-Move the web-chat backend into a removable module that core crit never imports directly.
+Remove the web-chat backend (first isolated as a module, then deleted on 2026-11-30).
 Replace the text-in/text-out model interface with
 structured turns. Use the server's native tool calling, with a defensive fallback parser.
 Support many local model families (Qwen, DeepSeek, GLM, Mistral/Devstral, gpt-oss, Llama,
@@ -23,8 +23,8 @@ changes.
 - Per-model profiles are what Aider, Factory and opencode all converge on.
 
 ## Scope
-- **Isolate the web-chat backend** in `critique_bot/webchat/` behind the provider registry,
-  so it can be deleted without touching anything else (list below).
+- **Remove the web-chat backend**: first isolated in `critique_bot/webchat/` behind a
+  provider registry, then deleted with everything that only served it (list below).
 - New model-layer types and the `ModelSession` interface.
 - One adapter for now: OpenAI-compatible chat completions, which every local server
   speaks. Ollama's native `/api/chat` only if its OpenAI endpoint proves insufficient for
@@ -37,31 +37,22 @@ changes.
 - Engine loop switched to structured turns.
 
 Out of scope: cloud providers (Stage 11; the interface allows them), grammar-constrained
-decoding (a profile option in Stage 9, if evals justify it), deleting the web chat (it stays,
-isolated; deleting it later is removing one folder).
+decoding (a profile option in Stage 9, if evals justify it).
 
-### Web chat as a removable module
-Rule: **no module outside `critique_bot/webchat/` imports it.** Core crit finds it through a
-provider registry (`model_api.register_provider("browser", factory)`), which the package
-registers when it is importable. Everything web-only moves in, or behind a hook it provides:
+### Web chat removed (2026-11-30)
+The web-chat backend was first isolated as a removable module (2026-11-27), then deleted by
+user direction (decisions.md, 2026-11-30). crit is local-model only. Removed:
 
-| Moves into `critique_bot/webchat/` | Lines (approx.) | Notes |
-|---|---|---|
-| `browser.py`, `chat_client.py`, the browser half of `provider.py`, `setup_ui.py` | ~5,800 | Edge/Playwright driving, selectors, the click-to-pick setup page, `crit setup` |
-| Web-UI parts of `setup_wizard.py`, `welcome.py`, `config_cmd.py`, `config_prompts.py` | — | the "Web UI" first-run branch and its questions, registered as a wizard step by the package |
-| Web-only config fields (`selectors`, `model_dropdown*`, `cdp_url`, `filter_chat_page`, `page_network`) | — | parsed by a config section the package registers; core `config.py` keeps only shared fields |
-| Site/proxy sign-in for the chat page | — | inside the package |
-| Turn/time compaction triggers and the prose heuristics (`_hands_back`, `_stalls`, `_refuses`, `_cut_fabricated`, chrome stripping) | — | move to the web-chat provider (its `text_protocol` adapter), not the engine |
-| `playwright` dependency | — | optional extra `crit[webchat]`; the base install has no Playwright |
-| Tests for all of the above | — | move to `tests/webchat/`, skipped when the package or Playwright is missing |
+| Removed | Notes |
+|---|---|
+| `critique_bot/webchat/` (`browser.py`, `chat_client.py`, `provider.py`, `setup_ui.py`, ~6,000 lines) | Edge/Playwright driving, the click-to-pick setup page, `crit setup` |
+| The "Web UI" first-run branch in `setup_wizard.py`, its questions in `config_cmd.py` / `config_prompts.py` | the first run asks only for the model server |
+| Browser config fields: `backend: browser`, `selectors`, `idle_ms`, `thinking_max_ms`, `storage_state`, `user_data_dir`, `cdp_url`, `filter_chat_page`, `page_network`, `site_login`; env `CRIT_STORAGE_STATE`, `CRIT_USER_DATA_DIR`, `CRIT_CDP_URL` | a config that still names the browser backend fails with a message: run `crit configure` or `crit config --backend local --local-url http://127.0.0.1:8080` |
+| `--headed`, `--cdp-url`, the browser sign-in, the backend registry in `model_api` | `open_provider` opens the local server; `ChatProvider` stays for Stage 11 |
+| `playwright` (the `webchat` extra, bundling, notices), `scripts/check_webchat_removable.py` and its CI job, the web-chat tests | |
 
-Keep in core: redaction, `allowed_hosts` and the egress policy for crit's own traffic, the
-job queue and worker (on any provider), review mode, GitLab/Jira integrations.
-
-**Removability check:** `tests/test_webchat_removable.py` copies the package source to a temp
-dir without `webchat/`, imports every core module, and runs the core test suite against it.
-CI runs the same job. A config with `backend: browser` when the package is missing gets one
-clear message (install `crit[webchat]`, or switch to a local model) instead of an import error.
+Kept: redaction, `allowed_hosts` and the egress policy for crit's own traffic, the job queue
+and worker, review mode, GitLab/Jira integrations, the prompted tool mode for local models.
 
 ## Design
 
@@ -101,7 +92,7 @@ class ModelSession(Protocol):
     def stop(self) -> bool: ...
     def close(self) -> None: ...
 ```
-`ChatSession.send(str) -> str` is deleted along with the web-chat backend. Helper
+`ChatSession.send(str) -> str` is to be deleted; the web-chat backend that needed it is gone. Helper
 conversations (`agent_helpers.py`) move to `complete()` with no tools.
 
 ### Provider interface (models layer), built for later cloud adapters
@@ -246,11 +237,8 @@ use them (`tool_mode: auto` = trust the probe).
   prompted mode keeps only a "no call and no final answer" check.
 
 ## Work items
-1. **Isolate the web-chat backend** (table above) in its own commits: provider registry in
-   `model_api`; move the modules into `critique_bot/webchat/`; config section and wizard-step
-   hooks; move tests to `tests/webchat/`; `webchat` optional extra; layer test support for the
-   subpackage; the removability test and CI job; packaging keeps bundling it for the release
-   builds. The suite stays green after each commit.
+1. **Remove the web-chat backend** (table above). Done: isolated 2026-11-27, deleted
+   2026-11-30.
 2. Add types to `model_api.py` and the `Provider` interface; add `tests/test_model_types.py`.
 3. `providers/openai_compat.py`: port `LocalModelClient`; streamed tool-call delta
    accumulation; reasoning fields per profile; usage; `id_slot` pinning (one slot per
@@ -289,13 +277,10 @@ use them (`tool_mode: auto` = trust the probe).
   `send` sessions).
 - **Provider contract tests** (`tests/provider_contract.py`): any adapter must pass them, so
   Stage 11 cloud adapters plug in by passing the same suite.
-- Removability: the core suite passes with `webchat/` deleted; no core module imports
-  `webchat` or `playwright` (a test parses every import).
 
 ## Completion targets
-- [ ] Web chat isolated: no core module imports `webchat` or `playwright`; core suite green
-      with the folder deleted (test + CI job); base install has no Playwright; the web-chat
-      tests pass with `crit[webchat]` installed
+- [x] Web chat removed (2026-11-30): no `webchat` package, no Playwright in any install or
+      bundle
 - [ ] Engine has no code path that parses tool calls from text except through
       `prompted_tools` / `tool_parse`
 - [ ] `crit doctor model` passes 12/12 native probes for Qwen3.6-27B on vLLM
@@ -309,6 +294,8 @@ use them (`tool_mode: auto` = trust the probe).
 - [ ] The adapter passes the provider contract tests
 - [ ] Speculation benchmark recorded; presets enable it only where whole-file rewrites get
       ≥ 1.5× faster and normal turns slow down by ≤ 5%
+
+**Progress 2026-11-30:** the web-chat backend is deleted (work item 1); crit is local-model only.
 
 **Progress 2026-11-27 (profiles, doctor, presets; no model server was available, so all of
 this is tested against fake servers only):**
@@ -340,6 +327,6 @@ this is tested against fake servers only):**
   false` for models that misbehave.
 - **Server parser drift:** parsers change between llama.cpp/vLLM releases. The recorded
   fixtures carry the server version, and the model matrix is rerun at each release.
-- **Size of the engine migration:** `agent.py` is 4,100 lines. Moving the web-only heuristics
-  into the web-chat provider first makes it smaller. Do the turn migration behind a flag (`CRIT_TURNS=1`), switch the
+- **Size of the engine migration:** `agent.py` is 4,100 lines. Removing the web chat took its
+  page-only code out first. Do the turn migration behind a flag (`CRIT_TURNS=1`), switch the
   default after the eval, and delete the old path in Stage 5.

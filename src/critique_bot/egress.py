@@ -1,27 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 """Where crit may connect: the egress policy from config.json ``"egress"``.
 
-``"strict"`` (the default): the only machine crit talks to is the chat at ``url`` (its
-exact host) plus the hosts listed in ``allowed_hosts``. Concretely:
+``"strict"`` (the default): the only machines crit talks to are the model server at ``url``
+(its exact host) and the hosts listed in ``allowed_hosts``. Concretely:
 
-* the browser crit starts cannot resolve any other host name (Chromium resolver rules),
-  uses no proxy, blocks service workers, and its page filter allows only those hosts;
 * the agent's commands run offline (package managers offline, proxies pointed at a
   closed local port, git local only), ``web_fetch`` is off, and commands that can send
   data are blocked outright (``"network_commands": "ask"`` is ignored);
-* GitLab is reached only at the host of ``gitlab.base_url`` (or one in ``allowed_hosts``);
-* a browser crit did not start (``cdp_url``) is refused, since its traffic is not crit's to limit.
+* GitLab is reached only at the host of ``gitlab.base_url`` (or one in ``allowed_hosts``),
+  Jira only at the host of ``jira.base_url``.
 
-``"page_network"`` splits the browser's handling of the chat page from crit's own traffic.
-``"open"`` (the default): under strict egress the page still loads what it needs, as for a
-person (no resolver catch-all, the system proxy, no page filter, service workers allowed);
-the browser's own background services stay off. Everything crit does itself stays strict.
-``"strict"``: the page, too, reaches only the chat host and ``allowed_hosts`` (the bullets
-above). See :func:`page_restricted`.
-
-``"open"``: the earlier behavior. The chat page runs as it does for a person (its CDNs
-and sign-in hosts work), builds may download dependencies, and the optional settings
-(``filter_chat_page``, ``offline``, ``web_fetch``) apply as configured.
+``"open"``: builds may download dependencies, and the optional settings (``offline``,
+``web_fetch``) apply as configured.
 
 The policy is process-wide: ``config.load_config`` sets it, everything else reads it.
 """
@@ -39,17 +29,14 @@ MODES = (STRICT, OPEN)
 @dataclass(frozen=True)
 class Policy:
     mode: str = STRICT
-    #: The chat's exact host ("" for the local backend or before a config is loaded).
-    chat_host: str = ""
+    #: The model server's exact host ("" before a config is loaded).
+    model_host: str = ""
     #: config.json allowed_hosts; each also covers its subdomains.
     allowed_hosts: tuple[str, ...] = ()
-    #: gitlab.base_url's host: reachable by the GitLab client only, never by the browser.
+    #: gitlab.base_url's host: reachable by the GitLab client only.
     gitlab_host: str = ""
     #: jira.base_url's host: reachable by the Jira client only (read-only issue lookups).
     jira_host: str = ""
-    #: config.json "page_network": "open" (the page works as for a person) or "strict". Strict
-    #: until a config was loaded; configure() defaults to open, as config.json does.
-    page_network: str = STRICT
     #: False until a config.json was loaded (``gitlab-post`` in CI may run without one).
     configured: bool = False
 
@@ -57,14 +44,9 @@ class Policy:
     def strict(self) -> bool:
         return self.mode == STRICT
 
-    @property
-    def page_restricted(self) -> bool:
-        """True when the chat page itself is limited to the chat host and allowed_hosts."""
-        return self.mode == STRICT and self.page_network == STRICT
-
     def hosts(self) -> tuple[str, ...]:
-        """Every host crit may reach under this policy (the chat host first)."""
-        return tuple(dict.fromkeys(h for h in (self.chat_host, *self.allowed_hosts) if h))
+        """Every host crit may reach under this policy (the model host first)."""
+        return tuple(dict.fromkeys(h for h in (self.model_host, *self.allowed_hosts) if h))
 
     def permits(self, host: str) -> bool:
         """True when ``host`` may be contacted. Loopback is always allowed (it never leaves the PC)."""
@@ -75,7 +57,7 @@ class Policy:
             return True
         if not self.strict:
             return True
-        if host in (self.chat_host, self.gitlab_host, self.jira_host):
+        if host in (self.model_host, self.gitlab_host, self.jira_host):
             return True
         return any(host == allowed or host.endswith("." + allowed) for allowed in self.allowed_hosts)
 
@@ -85,25 +67,22 @@ _policy = Policy()
 
 
 def configure(
-    mode: str, chat_url: str = "", allowed_hosts: tuple[str, ...] = (), gitlab_url: str = "", *,
-    page_network: str = OPEN, jira_url: str = "",
+    mode: str, model_url: str = "", allowed_hosts: tuple[str, ...] = (), gitlab_url: str = "", *,
+    jira_url: str = "",
 ) -> Policy:
     """Set the process-wide policy (called by config.load_config); return it."""
     global _policy
     if mode not in MODES:
         raise ValueError(f"egress must be one of {', '.join(MODES)}, not {mode!r}")
-    if page_network not in MODES:
-        raise ValueError(f"page_network must be one of {', '.join(MODES)}, not {page_network!r}")
-    host = (urlsplit(chat_url).hostname or "").lower().rstrip(".") if chat_url else ""
+    host = (urlsplit(model_url).hostname or "").lower().rstrip(".") if model_url else ""
     gitlab_host = (urlsplit(gitlab_url).hostname or "").lower().rstrip(".") if gitlab_url else ""
     jira_host = (urlsplit(jira_url).hostname or "").lower().rstrip(".") if jira_url else ""
     _policy = Policy(
         mode=mode,
-        chat_host=host,
+        model_host=host,
         allowed_hosts=tuple(h.lower().rstrip(".") for h in allowed_hosts),
         gitlab_host=gitlab_host,
         jira_host=jira_host,
-        page_network=page_network,
         configured=True,
     )
     return _policy
@@ -114,13 +93,8 @@ def policy() -> Policy:
 
 
 def strict() -> bool:
-    """crit's own traffic is limited (agent commands offline, web_fetch off, GitLab, cdp_url)."""
+    """crit's own traffic is limited (agent commands offline, web_fetch off, GitLab and Jira hosts)."""
     return _policy.strict
-
-
-def page_restricted() -> bool:
-    """The chat page is limited too (resolver catch-all, page filter): strict egress and page_network strict."""
-    return _policy.page_restricted
 
 
 def require(host: str, what: str) -> None:

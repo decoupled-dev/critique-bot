@@ -32,10 +32,9 @@ wires the concrete pieces together.
              memory/ (project memory: memory.db, cards, change patterns, episodes, conventions,
                       the memory tool, locate's memory retrievers, the KV primer; docs/memory.md)
              packs/ (domain packs, loaded through extensions: aosp triage/adb/aosp_build; docs/packs/aosp.md)
-1  models    model_api (interface and backend registry),
+1  models    model_api (the interface; open_provider),
              local_model (OpenAI-compatible server: llama.cpp, LM Studio, vLLM),
-             tool_parse (fallback tool-call parser), profiles (model profiles, server presets),
-             webchat/ (optional: the web page in Edge; browser, chat_client, provider, setup_ui)
+             tool_parse (fallback tool-call parser), profiles (model profiles, server presets)
 0  core      config, log, audit (audit.jsonl), patch (input limits), redaction, output, roles
 ```
 
@@ -125,17 +124,12 @@ on any front end with `NullUI`'s methods and answers the session's requests thro
 | `crit review` (agent review) | `engine.run_read_only_task` with `review_agent.CONTRACT` |
 | queue / worker | unchanged one-shot reviews (`review_session`); CI can instead submit to a `crit serve` (`crit run --url ... --agent code-reviewer`) |
 
-## The web chat is a removable module
+## Models: API only
 
-`critique_bot/webchat/` holds everything for driving a chat page in Edge. Nothing outside
-it imports it (`tests/test_layers.py` checks, and that nothing outside imports Playwright).
-Importing the package registers the `browser` backend with `model_api.register_backend`,
-plus the hooks the command line uses (sign-in, `crit setup`, blocked-site reports), which
-it reaches through `model_api.backend_hooks("browser")`. Playwright is the `[webchat]`
-extra. With the folder deleted, crit works with local models and a `backend: browser`
-config gets one message saying how to install it; `scripts/check_webchat_removable.py`
-runs the core test suite on such a copy (CI does too). Web-chat tests inside core test
-modules carry `@needs_webchat` (`tests/webchat_support.py`).
+crit reaches a model only through `model_api`, and `open_provider` opens the one backend,
+`local_model` (an OpenAI-compatible server). The web-chat backend (`critique_bot/webchat/`,
+Edge driven through Playwright) was removed on 2026-11-30 ([decisions](../plan/decisions.md)).
+`ChatProvider` / `ChatSession` stay the seam for later cloud adapters (Stage 11).
 
 Defaults are safe and headless: with no UI installed the engine uses `NullUI`, which
 approves nothing and asks nothing, and with no registry installed it uses the built-in
@@ -151,15 +145,12 @@ writes `permission_decision`, and the task loop writes `user_message`, `checkpoi
 `mode_changed`, `role_changed` and `task_finished`. `history_from_events` rebuilds a model
 API session's message list; resume and fork use it, and the engine installs it
 (`_Chat.set_history`). A model API session (`_context_window` in the loop settings and a session with
-`replace_history`) gets a `compaction.Compactor` at turn boundaries instead of the web
-chat's size/turn/time rotation. `prompt_build` owns the prefix (`seed_message`), memory
+`replace_history`) gets a `compaction.Compactor` at turn boundaries. `prompt_build` owns the prefix (`seed_message`), memory
 files, the first turn's `SESSION` block and mid-session change notes.
 
 Stage 5 made the engine the owner of a model API session's conversation: `_Chat.messages`
 is installed in the session (`replace_history`) before every request and grows by what the
-exchange appended; compaction, resume and a new chat replace it through the engine. The
-web chat's conversation stays on its page (there is no list to own); resume gives it a
-summary instead.
+exchange appended; compaction, resume and a new chat replace it through the engine.
 
 ## Project memory (Stage 8b)
 

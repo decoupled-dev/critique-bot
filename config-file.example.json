@@ -1,21 +1,15 @@
 {
-  "url": "https://ai.example.com/",
-  "selectors": {
-    "prompt_input": "textarea, div[contenteditable='true'][role='textbox']",
-    "send_button": "button[type='submit'], button[aria-label*='Send' i]",
-    "stop_button": "button[aria-label*='Stop' i]",
-    "assistant_messages": "[data-role='assistant'], .assistant-message"
-  },
+  "backend": "local",
+  "url": "http://llm.example.internal:8080",
   "redact_terms": ["Company Inc", "Customer X", "Project Falcon"],
   "redact_pii": true,
   "egress": "strict",
-  "page_network": "open",
-  "allowed_hosts": [],
+  "allowed_hosts": ["llm.example.internal"],
   "model": "",
   "timeout_ms": 180000,
-  "max_prompt_chars": 120000,
-  "max_file_chars": 32000,
-  "max_files": 80,
+  "max_prompt_chars": 60000,
+  "max_file_chars": 16000,
+  "max_files": 40,
   "gitlab": {
     "base_url": ""
   }

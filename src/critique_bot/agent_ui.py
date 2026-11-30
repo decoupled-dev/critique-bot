@@ -1339,10 +1339,9 @@ def _choose(
 def _loop_running() -> bool:
     """True when this thread already runs an asyncio loop.
 
-    The web UI backend drives the browser with Playwright's sync API, which keeps a loop
-    running in the main thread. prompt_toolkit's ``run()``/``prompt()`` call ``asyncio.run``
-    and fail there ("coroutine 'Application.run_async' was never awaited"), so they run in
-    their own thread instead.
+    prompt_toolkit's ``run()``/``prompt()`` call ``asyncio.run`` and fail where a loop already
+    runs ("coroutine 'Application.run_async' was never awaited"), so they run in their own
+    thread instead.
     """
     import asyncio
 
@@ -1357,9 +1356,9 @@ def _plain_prompts() -> bool:
     """Ask with plain ``input()`` instead of prompt_toolkit.
 
     On Windows, prompt_toolkit waits for console keys in a helper thread of its event loop.
-    Run in a thread of its own (needed while the web UI's loop runs, see :func:`_loop_running`),
+    Run in a thread of its own (needed while another loop runs, see :func:`_loop_running`),
     ending its loop can wait on that helper, so crit could stall after an answer, before the
-    tool result goes back to the chat page. Plain input has no such wait.
+    tool result goes back to the model. Plain input has no such wait.
     """
     return sys.platform == "win32" and _loop_running()
 

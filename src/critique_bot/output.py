@@ -16,8 +16,7 @@ from critique_bot import log
 def private_dir(path: Path, *, windows_acl: bool = True) -> Path:
     """Create ``path`` (and its parents) readable by its owner only; return it.
 
-    For folders that hold code, prompts, or a signed-in browser: the browser profile,
-    the CI queue, transcripts. An existing folder is narrowed too. POSIX: mode 0700.
+    For folders that hold code, prompts, or secrets: the CI queue, transcripts. An existing folder is narrowed too. POSIX: mode 0700.
     Windows: best effort with icacls (inherited entries removed, full control for the
     current account only); a failure is logged and the folder keeps its permissions.
     ``windows_acl=False`` skips the Windows step (the CI queue, which a runner

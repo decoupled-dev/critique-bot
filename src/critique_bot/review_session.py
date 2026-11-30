@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Review turns on one ChatSession: one-shot when it fits, else prompt → files → patch.
 
-Web chat UIs have no system role we own. Recency wins, the middle of a long
+Recency wins in a long chat, the middle of a long
 chat is dropped, and "ACK only / do not review" trains the model to ignore HEAD
 files. So: keep instructions, original files, and the patch as separate artifacts;
 put the patch last with a short review closer that points back at those files.

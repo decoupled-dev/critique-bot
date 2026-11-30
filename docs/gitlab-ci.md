@@ -2,12 +2,12 @@
 
 This is the runner-side setup. Field-by-field `config.json` is in [`config.json.md`](config.json.md).
 
-Jobs **do not launch Edge**. One long-running **worker** on the runner PC owns the signed-in browser. Each CI job only **submits** a patch to a shared on-disk queue and waits for `out/review.md`.
+One long-running **worker** on the runner PC is the only process that talks to the model server. Each CI job only **submits** a patch to a shared on-disk queue and waits for `out/review.md`.
 
 ```text
-MR pipeline  →  crit submit  →  .critique-queue  →  worker + Edge  →  review.md
-                                                                    ↓
-                                                         crit gitlab-post  →  MR comments
+MR pipeline  →  crit submit  →  .critique-queue  →  worker + model server  →  review.md
+                                                                            ↓
+                                                                 crit gitlab-post  →  MR comments
 ```
 
 Copy the job definition into the **application** repo (the project whose MRs should be reviewed), not necessarily this repo:
@@ -22,35 +22,28 @@ Copy the job definition into the **application** repo (the project whose MRs sho
 | Piece | Requirement |
 | --- | --- |
 | Runner | Self-hosted, **shell** executor (not Docker, not Kubernetes), tag `crit` |
-| Machine | 64-bit Linux or Windows with Microsoft Edge (Chrome is a fallback) |
+| Machine | 64-bit Linux or Windows that can reach the model server (on the machine, or a LAN host in `allowed_hosts`) |
 | Shared disk | Job and worker must see the **same** `config.json` and `queue_dir` |
 | Binary | `crit` on `PATH` (`.deb`: `/usr/bin/crit`; zip unpack or pip). Default install: `/opt/crit` (Linux) or `C:\crit` (Windows) |
-| Session | First run opens Edge when `.edge-profile` is missing. Later runs reuse it |
 | Token | Project access token, role Reporter, scope `api`, in `CRIT_GITLAB_TOKEN` (protected if you can; see below) |
 | Users | Worker as its own OS user (`crit`); the runner user only in its group. See [DEPLOY.md](../DEPLOY.md#separate-the-worker-from-ci) |
 
-Shared GitLab.com / instance runners and Docker executors cannot run crit: they have no signed-in Edge and no shared queue.
+Shared GitLab.com / instance runners and Docker executors cannot run crit: they have no shared queue and usually no route to the model server.
 
 ## One-time: runner PC
 
-1. Install Microsoft Edge (`microsoft-edge-stable` on Linux).
+1. Have a model server running that this machine can reach ([local-models.md](local-models.md)).
 2. Unpack the OS zip (or `pip install` the wheel) to `/opt/crit` (Windows: `C:\crit`). Keep `_internal` next to the binary.
-3. Copy `config.example.json` → `config.json` in that directory. Fill it in ([`config.json.md`](config.json.md)), or run `crit setup --config /opt/crit/config.json` and click the selectors in a real browser window. Use the **same absolute path** the job will pass (`CRIT_CONFIG`).
-4. Sign in once (needs a display):
-
-   ```bash
-   /opt/crit/crit worker --config /opt/crit/config.json --logs
-   ```
-
-   Log in to the page, confirm a prompt works, then Ctrl-C. Then confirm the whole setup with a one-shot prompt:
+3. Copy `config.example.json` → `config.json` in that directory. Point it at the model server (`crit config --config /opt/crit/config.json --local-url HOST:PORT --check`), or fill it in by hand ([`config.json.md`](config.json.md)). Use the **same absolute path** the job will pass (`CRIT_CONFIG`).
+4. Confirm the whole setup with a one-shot prompt:
 
    ```bash
    /opt/crit/crit ask --config /opt/crit/config.json \
      --prompt "Reply with exactly one word: PONG."
    ```
-5. Start the worker at boot, **as its own OS user, not the GitLab runner user.** A CI job runs whatever the branch's `.gitlab-ci.yml` says as the runner user; if that is also the worker user, any developer who can push a branch can read the signed-in browser profile (SSO cookies), the queue, and the token.
+5. Start the worker at boot, **as its own OS user, not the GitLab runner user.** A CI job runs whatever the branch's `.gitlab-ci.yml` says as the runner user; if that is also the worker user, any developer who can push a branch can read the queue, the model server's API key, and the token.
 
-   - Linux: copy [`packaging/crit-worker.service`](../packaging/crit-worker.service) to `/etc/systemd/system/` and run the one-time commands at its top: create user/group `crit`, add `gitlab-runner` to that group, create the queue folder `2750`. The unit sets `CRIT_QUEUE_SHARED=1`, so the worker keeps `inbox/` group-writable (`2770`), `results/` group-readable (`2750`, files `0640`), and `processing/`, failure snapshots and the profile owner-only. Then `systemctl enable --now crit-worker`. (The `.deb` already installs `crit-worker.service` and the `crit` user.)
+   - Linux: copy [`packaging/crit-worker.service`](../packaging/crit-worker.service) to `/etc/systemd/system/` and run the one-time commands at its top: create user/group `crit`, add `gitlab-runner` to that group, create the queue folder `2750`. The unit sets `CRIT_QUEUE_SHARED=1`, so the worker keeps `inbox/` group-writable (`2770`), `results/` group-readable (`2750`, files `0640`), and `processing/` owner-only. Then `systemctl enable --now crit-worker`. (The `.deb` already installs `crit-worker.service` and the `crit` user.)
    - Windows: install under `C:\Program Files\crit`; run [`packaging/worker-start.ps1`](../packaging/worker-start.ps1) under a dedicated account and set `$RunnerAccount` to the runner's account.
 
 6. Register (or retag) the runner: tag `crit`, executor **shell**, on this same machine, **for this project only** (not shared). Turn on *Protected* if reviews are only needed for protected branches, and turn off *Run untagged jobs*.
@@ -101,7 +94,7 @@ Artifacts (always, 1 week): `out/`, `diff.patch`. Job timeout: 1 hour. Submit wa
 
 ### Original files (file-by-file)
 
-**`submit` prepares the files. The worker only talks to the page** (pastes what submit queued into Edge). The YAML job never talks to the page.
+**`submit` prepares the files. The worker only talks to the model** (sends what submit queued). The YAML job never talks to the model.
 
 Do **not** add `--patch-file` or `--file` to the CI script. With those omitted, submit uses the job checkout:
 
@@ -111,17 +104,17 @@ Do **not** add `--patch-file` or `--file` to the CI script. With those omitted, 
 4. Writes `diff.patch`.
 5. Reads **HEAD contents** of every changed text file from the checkout (the original files, not only the hunks). Markdown/RST and binaries are skipped; deleted paths are skipped because they are not on disk.
 6. Puts the result on the queue job:
-   - If template + HEAD files + patch fit in `max_prompt_chars` (default `120000`): **one prompt**, ordered instructions → original files → patch.
-   - If they would overflow: **instructions** (`prompt`), **staged HEAD file bodies** (`files`, one path each, cap `max_files` default `80`), and the **patch** as its own field. The worker pastes them as separate turns in that order.
+   - If template + HEAD files + patch fit in `max_prompt_chars` (default `120000`; the local starter sets `60000`): **one prompt**, ordered instructions → original files → patch.
+   - If they would overflow: **instructions** (`prompt`), **staged HEAD file bodies** (`files`, one path each, cap `max_files` default `80`), and the **patch** as its own field. The worker sends them as separate turns in that order.
 
-The worker then pastes that job (page only):
+The worker then sends that job:
 
-| What submit queued | What the worker pastes |
+| What submit queued | What the worker sends |
 | --- | --- |
-| One prompt | A single paste (instructions, then HEAD files, then patch) |
+| One prompt | A single message (instructions, then HEAD files, then patch) |
 | `prompt` + `files` + `patch` | Instructions → each HEAD file → patch |
 
-Overflow sequence on the same Edge tab:
+Overflow sequence in the same conversation:
 
 1. Instructions (role, MR context, output contract). The model should reply `READY`, not a review.
 2. `FILE i of N` with the HEAD body. ACK means the file is **kept for the review** (line numbers, enclosing methods), not discarded. Next file as soon as the reply starts with `ACK <path>` (`turn_pause_seconds` default `0`).
@@ -131,36 +124,33 @@ Caps and skips (applied by **submit** when it loads the checkout):
 
 - At most `max_files` bodies (default `80`); each body truncated at `max_file_chars` (default `32000`).
 - Markdown/RST, binaries, and missing/deleted paths are not staged (their diffs stay in `diff.patch`).
-- If a file turn gets no assistant reply, the worker drops remaining file pastes and still sends the patch.
-- File-by-file reviews take longer than a one-shot paste. Keep `--wait-timeout 1800` and the job `timeout: 1h`. Submit logs `inlining N changed file(s)` or `prompt, then N file(s), then patch`.
+- If a file turn gets no assistant reply, the worker drops the remaining files and still sends the patch.
+- File-by-file reviews take longer than a single message. Keep `--wait-timeout 1800` and the job `timeout: 1h`. Submit logs `inlining N changed file(s)` or `prompt, then N file(s), then patch`.
 
 Windows: this is already how [`packaging/gitlab-ci.windows.yml`](../packaging/gitlab-ci.windows.yml) works. The `& "$CRIT_BIN" submit …` line is enough; there is no extra flag.
 
-Concurrent MRs all enqueue. The worker runs up to `max_parallel_tabs` reviews at once (default **1**, same Edge, separate tabs). Starts are staggered by `min_interval_seconds` (default 30) plus jitter.
+Concurrent MRs all enqueue. The worker runs up to `max_parallel_tabs` reviews at once (default **1**, each in its own conversation with the server; keep it at or below the server's parallel slots). Starts are staggered by `min_interval_seconds` (default 30) plus jitter.
 
 Each `submit` gets a unique job id and waits only for **that** id. It does not search the queue by MR. GitLab CI variables (`CI_MERGE_REQUEST_IID`, `CI_PROJECT_PATH`, `CI_JOB_ID`, …) are copied onto the job as `meta` and into the filename, e.g. `…-group-app-mr42-…`. `gitlab-post` comments on the MR of the **current** pipeline (`CI_MERGE_REQUEST_IID`), which is the same job that submitted. Results: `queue_dir/results/<job-id>/` (`job.json`, `status.json`, `review.md`). Optional `--label` overrides the slug.
 
 ## Do not
 
 - Use a Docker / Kubernetes executor, or isolate the job from the worker’s filesystem.
-- Launch `crit review --patch-file …` (no `submit`) from CI. Two one-shot processes fight over the Edge profile.
+- Launch `crit review --patch-file …` (no `submit`) from CI. Parallel one-shot processes compete for the model server's slots.
 - Run two workers on the same `queue_dir`.
 - Point `CRIT_CONFIG` at a different file than the worker.
-- Copy `.edge-profile` from another machine (session cookies will not work).
 
 ## Quick checks
 
-Start with a one-shot `crit ask` prompt (login, selectors, real round trip) and `crit queue-status --config "$CRIT_CONFIG"` (worker, backlog, recent failures). Between them they explain most of the table below.
+Start with a one-shot `crit ask` prompt (server reachable, model loaded, real round trip) and `crit queue-status --config "$CRIT_CONFIG"` (worker, backlog, recent failures). Between them they explain most of the table below.
 
 | Symptom | Check |
 | --- | --- |
 | `$env:CRIT_BIN submit` / `submit` not found | Windows job used `$env:CRIT_BIN` without `&`. Use [`packaging/gitlab-ci.windows.yml`](../packaging/gitlab-ci.windows.yml): `& "$CRIT_BIN" submit …` |
 | `worker is not running` | `queue-status`; systemd status; same `queue_dir` as the job |
-| Job queued forever | Worker logs; page login expired (`worker --headed`); selectors in `config.json` |
-| Review cut off mid-sentence | `selectors.stop_button` is missing or wrong, so a long pause reads as "done". Re-pick it with `crit setup`. If the page shows a "Continue generating" button, set `selectors.continue_button` ([`config.json.md`](config.json.md#continue_button)) |
+| Job queued forever | Worker logs; the model server is down or unreachable (`crit config --check`) |
+| Review cut off mid-sentence | The reply hit the server's output limit (logged as cut off): raise `local.max_tokens`, or the server's context (`llama-server -c`) |
 | Same job retried and then failed | It hit `max_attempts` (default 3). The real error is in `status.json` and the worker log |
 | Review artifact, no MR comments | `CRIT_GITLAB_TOKEN` present (a protected variable is missing on unprotected branches), scope `api`, role Reporter+. `gitlab.base_url` / `CI_SERVER_URL` must be the same host as the MR, and must not redirect. `gitlab-post` exits non-zero when the summary fails to post |
-| `No Chromium browser was found` | Edge installed for the runner user |
 | Permission denied on queue | Runner user not in group `crit`, queue folder not `2750` setgid, or the worker unit lacks `CRIT_QUEUE_SHARED=1` |
-| Cloudflare / login page | Headless is blocked; re-login with `--headed` |
 | `could not build git diff` / `no merge base` | Shallow clone missed the MR merge-base. Upgrade crit (submit fetches that SHA and uses two-dot diff). Retry the job. |

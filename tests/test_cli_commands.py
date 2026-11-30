@@ -12,7 +12,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 from critique_bot.cli import SUBCOMMANDS, main
-from webchat_support import HAVE_WEBCHAT, needs_webchat
 
 
 class _CliCase(unittest.TestCase):
@@ -23,11 +22,8 @@ class _CliCase(unittest.TestCase):
         self.config.write_text(
             json.dumps(
                 {
-                    "url": "https://example.invalid/chat",
-                    "selectors": {
-                        "prompt_input": "textarea",
-                        "assistant_messages": ".assistant",
-                    },
+                    "backend": "local",
+                    "url": "http://127.0.0.1:8080",
                     "queue_dir": str(self.folder / "queue"),
                 }
             ),
@@ -47,11 +43,6 @@ class _CliCase(unittest.TestCase):
 class SubcommandRoutingTests(_CliCase):
     def test_every_advertised_subcommand_has_a_handler(self) -> None:
         for name in SUBCOMMANDS:
-            if name == "setup" and not HAVE_WEBCHAT:
-                code, _out, err = self.run_cli([name, "--help"])  # explains how to install the web chat
-                self.assertEqual(code, 2)
-                self.assertIn("critique-bot[webchat]", err)
-                continue
             with self.assertRaises(SystemExit) as ctx:
                 self.run_cli([name, "--help"])
             self.assertEqual(ctx.exception.code, 0, name)
@@ -113,25 +104,6 @@ class QueueStatusTests(_CliCase):
         self.assertEqual(code, 1)
         self.assertIn("invalid JSON", err)
 
-
-@needs_webchat
-class SetupCommandTests(_CliCase):
-    def test_missing_config_is_reported(self) -> None:
-        code, out, _ = self.run_cli(
-            ["setup", "--config", str(self.folder / "nope.json"), "--no-open"]
-        )
-        self.assertEqual(code, 1)
-        self.assertIn("config file not found", out)
-
-    @needs_webchat
-    def test_serves_and_passes_through_options(self) -> None:
-        with patch("critique_bot.webchat.setup_ui.run_setup", return_value=0) as run:
-            code, _, _ = self.run_cli(
-                ["setup", "--config", str(self.config), "--port", "1234", "--no-open"]
-            )
-        self.assertEqual(code, 0)
-        self.assertEqual(run.call_args.kwargs["port"], 1234)
-        self.assertFalse(run.call_args.kwargs["open_page"])
 
 
 if __name__ == "__main__":

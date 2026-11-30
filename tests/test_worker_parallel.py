@@ -21,11 +21,8 @@ class ParallelWorkerTests(unittest.TestCase):
         config_path.write_text(
             json.dumps(
                 {
-                    "url": "https://example.invalid/chat",
-                    "selectors": {
-                        "prompt_input": "textarea",
-                        "assistant_messages": ".assistant",
-                    },
+                    "backend": "local",
+                    "url": "http://127.0.0.1:9",
                     "queue_dir": str(self.folder / "queue"),
                     "max_parallel_tabs": 3,
                     "min_interval_seconds": 0,

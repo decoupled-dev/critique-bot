@@ -12,15 +12,14 @@ from critique_bot import redaction
 
 from critique_bot.config import (
     ABSOLUTE_MAX_PARALLEL_TABS,
-    BACKEND_BROWSER,
+    BACKEND_LOCAL,
+    DEFAULT_LOCAL_URL,
     ConfigError,
     compose_prompt,
     compose_prompt_from_args,
-    dedicated_edge_user_data_dir,
     default_prompt_template_path,
     format_attachments,
     load_config,
-    system_edge_user_data_dir,
 )
 from critique_bot.config import (
     _clean,
@@ -30,17 +29,12 @@ from critique_bot.config import (
     _positive_int,
     backend_kind,
     _resolve_queue_dir,
-    _resolve_user_data_dir,
-    crit_home,
 )
 
 
 _ENV = (
     "CRITIQUE_CHAT_URL",
     "CRITIQUE_MODEL",
-    "CRITIQUE_STORAGE_STATE",
-    "CRITIQUE_USER_DATA_DIR",
-    "CRITIQUE_CDP_URL",
     "CRITIQUE_QUEUE_DIR",
     "CRITIQUE_MAX_PARALLEL_TABS",
     "CRITIQUE_GITLAB_URL",
@@ -68,14 +62,8 @@ class EnvIsolated(unittest.TestCase):
         path.write_text(json.dumps(payload), encoding="utf-8")
         return path
 
-    def _browser(self, extra: dict | None = None) -> dict:
-        payload = {
-            "url": "https://example.invalid/chat",
-            "selectors": {
-                "prompt_input": "textarea",
-                "assistant_messages": ".assistant",
-            },
-        }
+    def _local(self, extra: dict | None = None) -> dict:
+        payload = {"backend": "local", "url": "http://127.0.0.1:8080"}
         if extra:
             payload.update(extra)
         return payload
@@ -222,9 +210,12 @@ class ParseHelpersTests(unittest.TestCase):
             _non_negative_float("n", -0.1, 1.0)
 
     def test_backend_kind(self) -> None:
-        for value in ("", None, "browser", "WEB", "playwright", "ui", "chat"):
-            self.assertEqual(backend_kind(value), "browser", value)
-        for value in ("local", "llama.cpp", "llama-server", "lmstudio", "vllm", "openai-compatible"):
+        for value in ("browser", "WEB", "playwright", "ui", "chat"):
+            with self.assertRaises(ConfigError) as ctx:
+                backend_kind(value)
+            self.assertIn("web chat backend", str(ctx.exception), value)
+            self.assertIn("crit configure", str(ctx.exception), value)
+        for value in ("", None, "local", "llama.cpp", "llama-server", "lmstudio", "vllm", "openai-compatible"):
             self.assertEqual(backend_kind(value), "local", value)
         for value in ("openai", "anthropic", "palm", "ollama"):
             with self.assertRaises(ConfigError) as ctx:
@@ -238,28 +229,9 @@ class ParseHelpersTests(unittest.TestCase):
         relative = _resolve_queue_dir("jobs", Path("/tmp/cfg/config.json"))
         self.assertTrue(relative.endswith("jobs") or "jobs" in relative)
 
-    def test_resolve_user_data_dir(self) -> None:
-        system = _resolve_user_data_dir("system")
-        self.assertEqual(system, str(system_edge_user_data_dir()))
-        defaulted = _resolve_user_data_dir("DEFAULT")
-        self.assertEqual(defaulted, str(system_edge_user_data_dir()))
-        custom = _resolve_user_data_dir(".")
-        self.assertTrue(Path(custom).is_absolute())
-
     def test_frozen_root_none_in_tests(self) -> None:
         self.assertIsNone(_frozen_root())
 
-    def test_dedicated_edge_profile(self) -> None:
-        dedicated = dedicated_edge_user_data_dir()
-        system = system_edge_user_data_dir()
-        self.assertNotEqual(dedicated.resolve(), system.resolve())
-        # Chromium 136+ treats a path that string-prefix-matches the default
-        # User Data dir as the daily profile (HTTP 403). A sibling named
-        # "User Data-critique-bot" fails that check on Windows.
-        self.assertFalse(
-            str(dedicated.resolve()).startswith(str(system.resolve()))
-        )
-        self.assertEqual(dedicated, crit_home() / "msedge-user-data")
 
 
 class LoadConfigErrorTests(EnvIsolated):
@@ -282,64 +254,40 @@ class LoadConfigErrorTests(EnvIsolated):
             load_config(path)
         self.assertIn("JSON object", str(ctx.exception))
 
-    def test_selectors_must_be_object(self) -> None:
-        path = self._write({"url": "https://x", "selectors": []})
+    def test_old_browser_config_is_refused(self) -> None:
+        path = self._write({"url": "https://x", "selectors": {"prompt_input": "t", "assistant_messages": ".a"}})
         with self.assertRaises(ConfigError) as ctx:
             load_config(path)
-        self.assertIn("selectors", str(ctx.exception))
-
-    def test_placeholder_url(self) -> None:
-        path = self._write(self._browser({"url": "https://YOUR_CHAT_UI/chat"}))
+        self.assertIn("web chat backend", str(ctx.exception))
+        path = self._write({"backend": "browser", "url": "https://x"})
         with self.assertRaises(ConfigError) as ctx:
             load_config(path)
-        self.assertIn("placeholder", str(ctx.exception))
+        self.assertIn("was removed", str(ctx.exception))
 
     def test_placeholder_model(self) -> None:
-        path = self._write(self._browser({"model": "YOUR_MODEL_NAME"}))
+        path = self._write(self._local({"model": "YOUR_MODEL_NAME"}))
         with self.assertRaises(ConfigError) as ctx:
             load_config(path)
         self.assertIn("placeholder", str(ctx.exception))
 
-    def test_missing_prompt_input(self) -> None:
-        path = self._write(
-            {
-                "url": "https://example.invalid/chat",
-                "selectors": {"assistant_messages": ".a"},
-            }
-        )
-        with self.assertRaises(ConfigError) as ctx:
-            load_config(path)
-        self.assertIn("prompt_input", str(ctx.exception))
+    def test_no_url_means_the_default_server(self) -> None:
+        config = load_config(self._write({"model": "qwen"}))
+        self.assertEqual(config.backend, BACKEND_LOCAL)
+        self.assertEqual(config.url, DEFAULT_LOCAL_URL)
 
-    def test_missing_assistant_messages(self) -> None:
-        path = self._write(
-            {
-                "url": "https://example.invalid/chat",
-                "selectors": {"prompt_input": "textarea"},
-            }
-        )
+    def test_a_remote_server_must_be_allowed(self) -> None:
         with self.assertRaises(ConfigError) as ctx:
-            load_config(path)
-        self.assertIn("assistant_messages", str(ctx.exception))
-
-    def test_missing_url(self) -> None:
-        path = self._write(
-            {"selectors": {"prompt_input": "t", "assistant_messages": ".a"}}
-        )
-        with self.assertRaises(ConfigError) as ctx:
-            load_config(path)
-        self.assertIn("no url is set", str(ctx.exception))
+            load_config(self._write({"backend": "local", "url": "http://gpu.corp.example:8080"}))
+        self.assertIn("allowed_hosts", str(ctx.exception))
+        config = load_config(self._write({
+            "backend": "local", "url": "http://gpu.corp.example:8080", "allowed_hosts": ["gpu.corp.example"],
+        }))
+        self.assertEqual(config.url, "http://gpu.corp.example:8080")
 
     def test_invalid_timeout(self) -> None:
-        path = self._write(self._browser({"timeout_ms": "fast"}))
+        path = self._write(self._local({"timeout_ms": "fast"}))
         with self.assertRaises(ConfigError):
             load_config(path)
-
-    def test_storage_state_missing(self) -> None:
-        path = self._write(self._browser({"storage_state": "no-such.json"}))
-        with self.assertRaises(ConfigError) as ctx:
-            load_config(path)
-        self.assertIn("storage_state", str(ctx.exception))
 
     def test_hosted_api_backend_rejected(self) -> None:
         path = self._write({"backend": "openai", "model": "gpt-4o"})
@@ -349,91 +297,43 @@ class LoadConfigErrorTests(EnvIsolated):
 
 
 class LoadConfigSuccessTests(EnvIsolated):
-    @patch.dict(os.environ, {"CRITIQUE_EGRESS": "open"})  # cdp_url needs "egress": "open"
-    def test_selectors_and_top_level_identifier(self) -> None:
-        path = self._write(
-            self._browser(
-                {
-                    "model_dropdown_identifier": "Model picker",
-                    "selectors": {
-                        "prompt_input": " textarea ",
-                        "assistant_messages": ".msg",
-                        "model_dropdown": "#dd",
-                        "model_option": ".opt",
-                        "send_button": "button.send",
-                    },
-                    "timeout_ms": 12_000,
-                    "idle_ms": 2_000,
-                    "model": "GPT-4",
-                    "cdp_url": "http://127.0.0.1:9222",
-                }
-            )
-        )
+    def test_values_from_the_file(self) -> None:
+        path = self._write(self._local({"timeout_ms": 12_000, "model": " qwen3-27b ", "reply_stall_ms": 30_000}))
         config = load_config(path)
-        self.assertEqual(config.selectors.prompt_input, "textarea")
-        self.assertEqual(config.selectors.model_dropdown, "#dd")
-        self.assertEqual(config.selectors.model_dropdown_identifier, "Model picker")
-        self.assertEqual(config.selectors.model_option, ".opt")
-        self.assertEqual(config.selectors.send_button, "button.send")
         self.assertEqual(config.timeout_ms, 12_000)
-        self.assertEqual(config.idle_ms, 2_000)
-        self.assertEqual(config.model, "GPT-4")
-        self.assertEqual(config.cdp_url, "http://127.0.0.1:9222")
-        self.assertEqual(config.backend, BACKEND_BROWSER)
+        self.assertEqual(config.reply_stall_ms, 30_000)
+        self.assertEqual(config.model, "qwen3-27b")
+        self.assertEqual(config.backend, BACKEND_LOCAL)
         self.assertEqual(config.input_limits.max_files, 80)
+        for gone in ("selectors", "idle_ms", "cdp_url", "user_data_dir", "storage_state", "page_network", "site_login"):
+            self.assertFalse(hasattr(config, gone), gone)
 
     def test_model_override_beats_env_and_file(self) -> None:
-        path = self._write(self._browser({"model": "file-model"}))
+        path = self._write(self._local({"model": "file-model"}))
         os.environ["CRITIQUE_MODEL"] = "env-model"
         config = load_config(path, model_override="cli-model")
         self.assertEqual(config.model, "cli-model")
 
-    @patch.dict(os.environ, {"CRITIQUE_EGRESS": "open"})  # cdp_url needs "egress": "open"
-
-    def test_env_overrides_url_and_cdp(self) -> None:
-        path = self._write(self._browser({"cdp_url": "http://old:1"}))
-        os.environ["CRITIQUE_CHAT_URL"] = "https://from-env/chat"
-        os.environ["CRITIQUE_CDP_URL"] = "http://127.0.0.1:9"
+    def test_env_overrides_url(self) -> None:
+        path = self._write(self._local())
+        os.environ["CRITIQUE_CHAT_URL"] = "http://127.0.0.1:9000"
         config = load_config(path)
-        self.assertEqual(config.url, "https://from-env/chat")
-        self.assertEqual(config.cdp_url, "http://127.0.0.1:9")
-
-    @patch.dict(os.environ, {"CRITIQUE_EGRESS": "open"})  # cdp_url needs "egress": "open"
-
-    def test_cdp_override_argument(self) -> None:
-        path = self._write(self._browser())
-        config = load_config(path, cdp_url_override="http://127.0.0.1:9333")
-        self.assertEqual(config.cdp_url, "http://127.0.0.1:9333")
-
-    def test_storage_state_file(self) -> None:
-        state = self.folder / "state.json"
-        state.write_text("{}", encoding="utf-8")
-        path = self._write(self._browser({"storage_state": str(state)}))
-        config = load_config(path)
-        self.assertEqual(config.storage_state, str(state))
+        self.assertEqual(config.url, "http://127.0.0.1:9000")
 
     def test_max_prompt_chars_clamped(self) -> None:
-        path = self._write(self._browser({"max_prompt_chars": 9_999_999}))
+        path = self._write(self._local({"max_prompt_chars": 9_999_999}))
         config = load_config(path)
         self.assertEqual(config.max_prompt_chars, 400_000)
 
     def test_unknown_patch_only_key_is_ignored(self) -> None:
-        path = self._write(self._browser({"patch_only_file_count": 25}))
+        path = self._write(self._local({"patch_only_file_count": 25}))
         config = load_config(path)
         self.assertFalse(hasattr(config, "patch_only_file_count"))
         self.assertFalse(hasattr(config.input_limits, "patch_only_file_count"))
 
-    def test_user_data_dir_env(self) -> None:
-        path = self._write(self._browser())
-        custom = self.folder / "profile"
-        custom.mkdir()
-        os.environ["CRITIQUE_USER_DATA_DIR"] = str(custom)
-        config = load_config(path)
-        self.assertEqual(config.user_data_dir, str(custom.resolve()))
-
     def test_gitlab_nested_and_flat_keys(self) -> None:
         path = self._write(
-            self._browser(
+            self._local(
                 {
                     "gitlab": {
                         "base_url": "https://gitlab.example.com/",
@@ -448,7 +348,7 @@ class LoadConfigSuccessTests(EnvIsolated):
         self.assertFalse(hasattr(config.gitlab, "project_id"))
 
     def test_gitlab_base_url_env_and_flat_alias(self) -> None:
-        path = self._write(self._browser({"gitlab_base_url": "https://from-file.example"}))
+        path = self._write(self._local({"gitlab_base_url": "https://from-file.example"}))
         os.environ["CRITIQUE_GITLAB_URL"] = "https://from-env.example"
         config = load_config(path)
         self.assertEqual(config.gitlab.base_url, "https://from-env.example")
@@ -489,44 +389,44 @@ class RedactSettingsTests(EnvIsolated):
         super().tearDown()
 
     def test_defaults(self) -> None:
-        config = load_config(self._write(self._browser()))
+        config = load_config(self._write(self._local()))
         self.assertEqual(config.redact_terms, ())
         self.assertTrue(config.redact_pii)
         self.assertEqual(redaction.custom_terms(), ())
         self.assertTrue(redaction.pii_redaction_enabled())
 
     def test_terms_are_cleaned_and_registered(self) -> None:
-        config = load_config(self._write(self._browser({"redact_terms": [" Acme   Corp ", "Globex", "GLOBEX"]})))
+        config = load_config(self._write(self._local({"redact_terms": [" Acme   Corp ", "Globex", "GLOBEX"]})))
         self.assertEqual(config.redact_terms, ("Acme Corp", "Globex"))
         self.assertEqual(redaction.custom_terms(), ("Acme Corp", "Globex"))
         self.assertEqual(redaction.redact_outgoing("globex ships acme-corp"), "[REDACTED:name] ships [REDACTED:name]")
 
     def test_env_terms_are_merged(self) -> None:
         os.environ["CRIT_REDACT_TERMS"] = "Initech, globex ,"
-        config = load_config(self._write(self._browser({"redact_terms": ["Globex"]})))
+        config = load_config(self._write(self._local({"redact_terms": ["Globex"]})))
         self.assertEqual(config.redact_terms, ("Globex", "Initech"))
 
     def test_bad_terms_are_rejected(self) -> None:
         for bad in ("Acme", {"a": 1}, ["ab"], [""], ["  "], [3], ["x" * 201], [None]):
             with self.subTest(bad=bad):
                 with self.assertRaises(ConfigError) as ctx:
-                    load_config(self._write(self._browser({"redact_terms": bad})))
+                    load_config(self._write(self._local({"redact_terms": bad})))
                 self.assertIn("redact_terms", str(ctx.exception))
         os.environ["CRIT_REDACT_TERMS"] = "ok-name,xy"
         with self.assertRaisesRegex(ConfigError, "CRIT_REDACT_TERMS"):
-            load_config(self._write(self._browser()))
+            load_config(self._write(self._local()))
 
     def test_a_reload_replaces_the_terms(self) -> None:
-        load_config(self._write(self._browser({"redact_terms": ["Globex"]})))
-        load_config(self._write(self._browser()))
+        load_config(self._write(self._local({"redact_terms": ["Globex"]})))
+        load_config(self._write(self._local()))
         self.assertEqual(redaction.custom_terms(), ())
 
     def test_pii_can_be_turned_off(self) -> None:
-        config = load_config(self._write(self._browser({"redact_pii": False})))
+        config = load_config(self._write(self._local({"redact_pii": False})))
         self.assertFalse(config.redact_pii)
         self.assertEqual(redaction.redact_outgoing("mail jane@corp.io"), "mail jane@corp.io")  # gitleaks:allow
         with self.assertRaisesRegex(ConfigError, "redact_pii"):
-            load_config(self._write(self._browser({"redact_pii": "no"})))
+            load_config(self._write(self._local({"redact_pii": "no"})))
 
     def test_example_configs_carry_the_keys(self) -> None:
         root = Path(__file__).resolve().parents[1]

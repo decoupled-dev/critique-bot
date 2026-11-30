@@ -9,7 +9,6 @@
 - [ ] `PYTHONPATH=src python -m unittest discover -s tests` passes
 - [ ] New or changed behaviour has tests
 - [ ] A new module is in `LAYERS` in `tests/test_layers.py`, with no new layer crossings
-- [ ] Core crit still works without the web chat (`python scripts/check_webchat_removable.py`), if this touches models, config or the CLI
 - [ ] `crit eval audit` passes, if this adds or changes an eval task
 
 ## Harness changes: eval before and after

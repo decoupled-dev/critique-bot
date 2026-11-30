@@ -90,7 +90,7 @@ SECURITY_KEYS = frozenset(
 # ``auto_skills``, ``environment_snapshot``, ``helper_sessions`` (helpers only read, at most 4),
 # ``flow``/``flow_budgets``/``plan_triggers``/``impact_list``/``handoff_notes``, ``compaction*``,
 # ``edit_format``/``edit_guard``/``tool_set``/``tool_format``, ``session_log``, ``role``, ``theme``.
-# Model-server and network settings (``url``, ``allowed_hosts``, ``egress``, ``page_network``,
+# Model-server and network settings (``url``, ``allowed_hosts``, ``egress``,
 # redaction) live in the config file, which ``config`` names and APPROVAL_KEYS gates.
 
 #: Keys of a project's settings file that count only once the user approved their values
@@ -126,8 +126,8 @@ class BotHome:
     def config_file(self) -> Path | None:
         """The config named in settings. Raises BotHomeError when git tracks it in this project.
 
-        A committed config.json would let a cloned repository choose the chat address,
-        allowed hosts, or a remote browser, and every file the agent reads would go there.
+        A committed config.json would let a cloned repository choose the model server address
+        or allowed hosts, and every file the agent reads would go there.
         """
         raw = self.settings.get("config")
         if not raw or not isinstance(raw, str):

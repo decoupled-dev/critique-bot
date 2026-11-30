@@ -23,19 +23,14 @@ from critique_bot.patch import (
     InputLimits,
 )
 
-PLACEHOLDER_URL = "YOUR_CHAT_UI"
 PLACEHOLDER_MODEL = "YOUR_MODEL_NAME"
 
 ENV_CHAT_URL = "CRIT_URL"
 ENV_MODEL = "CRIT_MODEL"
-ENV_STORAGE_STATE = "CRIT_STORAGE_STATE"
-ENV_USER_DATA_DIR = "CRIT_USER_DATA_DIR"
-ENV_CDP_URL = "CRIT_CDP_URL"
 ENV_QUEUE_DIR = "CRIT_QUEUE_DIR"
 ENV_MAX_PARALLEL_TABS = "CRIT_MAX_PARALLEL_TABS"
 ENV_GITLAB_URL = "CRIT_GITLAB_URL"
 
-BACKEND_BROWSER = "browser"
 #: A model served over the OpenAI-compatible API (llama.cpp, LM Studio, vLLM, ...).
 BACKEND_LOCAL = "local"
 
@@ -45,12 +40,9 @@ DEFAULT_LOCAL_URL = "http://127.0.0.1:8080"
 LOCAL_API_OPENAI = "openai"
 LOCAL_APIS = (LOCAL_API_OPENAI,)
 
-DEFAULT_USER_DATA_DIR = ".edge-profile"
 #: crit's own folder in the home folder (see crit_home), and its override.
 CRIT_HOME_NAME = ".crit"
 ENV_CRIT_HOME = "CRIT_HOME"
-BROWSER_PROFILE_NAME = "browser-profile"
-DEDICATED_PROFILE_NAME = "msedge-user-data"
 DEFAULT_QUEUE_DIR_NAME = ".critique-queue"
 DEFAULT_MIN_INTERVAL_SECONDS = 30.0
 DEFAULT_INTERVAL_JITTER_SECONDS = 5.0
@@ -61,12 +53,19 @@ DEFAULT_MAX_ATTEMPTS = 3
 ABSOLUTE_MAX_ATTEMPTS = 20
 DEFAULT_RESULT_RETENTION = 200
 
-_BROWSER_ALIASES = frozenset({"", "browser", "web", "playwright", "ui", "chat"})
+#: Values of ``backend`` from versions that drove a chat web page in Edge (removed).
+_BROWSER_ALIASES = frozenset({"browser", "web", "playwright", "ui", "chat"})
 _LOCAL_ALIASES = frozenset(
-    {"local", "llama.cpp", "llamacpp", "llama-cpp", "llama-server", "lmstudio", "lm-studio", "vllm", "openai-compatible", "http"}
+    {"", "local", "llama.cpp", "llamacpp", "llama-cpp", "llama-server", "lmstudio", "lm-studio", "vllm", "openai-compatible", "http"}
 )
 # a list of this PC's addresses, not a bind
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})  # nosec B104
+
+_NO_BROWSER = (
+    "The web chat backend (a chat page in Edge) was removed: crit runs models through an "
+    "OpenAI-compatible server only, such as llama.cpp's llama-server, LM Studio or vLLM. "
+    "Run crit configure, or crit config --backend local --local-url http://127.0.0.1:8080."
+)
 
 
 class ConfigError(ValueError):
@@ -98,23 +97,6 @@ class GitLabConfig:
 
 
 @dataclass(frozen=True)
-class SiteLoginConfig:
-    """The chat site's HTTP or Windows sign-in (Negotiate/NTLM), for machines without SSO.
-
-    The browser gives ``username`` and ``password`` only to ``host`` (the chat url's host
-    unless set). Both come only from the person's own config or the environment.
-    """
-
-    username: str = ""
-    password: str = field(default="", repr=False)
-    host: str = ""
-
-    @property
-    def ready(self) -> bool:
-        return bool(self.username and self.password and self.host)
-
-
-@dataclass(frozen=True)
 class JiraConfig:
     """A Jira instance crit reads issues from (never writes).
 
@@ -127,20 +109,6 @@ class JiraConfig:
     base_url: str = ""
     email: str = ""
     token: str = field(default="", repr=False)
-
-
-@dataclass(frozen=True)
-class Selectors:
-    prompt_input: str
-    assistant_messages: str
-    model_dropdown: str = ""
-    model_dropdown_identifier: str = ""
-    model_option: str = ""
-    send_button: str = ""
-    stop_button: str = ""
-    #: Optional "Continue generating" control. When set and shown after a
-    #: reply ends, it is clicked once and the rest is merged into the reply.
-    continue_button: str = ""
 
 
 @dataclass(frozen=True)
@@ -168,38 +136,25 @@ class LocalConfig:
 
 @dataclass(frozen=True)
 class BotConfig:
+    #: The model server's address (``http://127.0.0.1:8080`` when not set).
     url: str
-    selectors: Selectors
     model: str = ""
     timeout_ms: int = 180_000
-    idle_ms: int = 4_000
-    #: No sign of a reply this long after a send: send again once if the text is still in the box, then fail (the caller retries).
+    #: No sign of a reply this long after a send: the request fails (the caller retries).
     reply_start_ms: int = 60_000
-    #: A started reply with no text and no generating signal for this long has stalled.
+    #: A started reply with nothing new arriving for this long has stalled.
     reply_stall_ms: int = 90_000
-    #: The page may show "generating" with no text yet (a thinking model) for this long.
-    thinking_max_ms: int = 600_000
     #: Hard cap on one reply while it keeps making progress.
     reply_max_ms: int = 1_200_000
-    #: More hosts the chat page may reach (an internal chat's API, static files, or sign-in host).
-    #: Each also covers its subdomains. Used only with filter_chat_page.
+    #: More hosts crit may reach (a model server that is not on this PC). Each also covers its
+    #: subdomains.
     allowed_hosts: tuple[str, ...] = ()
-    #: True: the chat page may reach only its own site and allowed_hosts. False (the default):
-    #: the page works as it does for a person; crit controls what it types into it.
-    filter_chat_page: bool = False
-    #: "strict" (the default): crit connects to the chat host and allowed_hosts only, and the
-    #: agent's commands run offline. "open": the chat page and builds reach what they need.
+    #: "strict" (the default): crit connects to the model server and allowed_hosts only, and the
+    #: agent's commands run offline. "open": builds reach what they need.
     #: See egress.py and docs/security.md.
     egress: str = "strict"
-    #: "open" (the default): the chat page loads what it needs, as for a person (its CDNs and
-    #: sign-in hosts resolve); crit's own traffic still follows ``egress``. "strict": under
-    #: strict egress the page reaches only the chat host and allowed_hosts too.
-    page_network: str = "open"
     #: The company settings file in use ("" when none). See load_company_settings.
     company_config: str = ""
-    storage_state: str | None = None
-    user_data_dir: str | None = None
-    cdp_url: str | None = None
     queue_dir: str = ""
     min_interval_seconds: float = DEFAULT_MIN_INTERVAL_SECONDS
     interval_jitter_seconds: float = DEFAULT_INTERVAL_JITTER_SECONDS
@@ -212,11 +167,10 @@ class BotConfig:
     max_file_chars: int = DEFAULT_MAX_FILE_CHARS
     max_files: int = DEFAULT_MAX_FILES
     max_read_bytes: int = DEFAULT_MAX_READ_BYTES
-    backend: str = BACKEND_BROWSER
+    backend: str = BACKEND_LOCAL
     local: LocalConfig = LocalConfig()
     gitlab: GitLabConfig = GitLabConfig()
     jira: JiraConfig = JiraConfig()
-    site_login: SiteLoginConfig = SiteLoginConfig()
     #: Company, customer, or project names replaced by ``[REDACTED:name]`` in everything sent.
     redact_terms: tuple[str, ...] = ()
     #: Personal data (emails, phone numbers, cards, IBANs, national IDs) is redacted too.
@@ -224,11 +178,6 @@ class BotConfig:
     #: The default OS sandbox for agent commands ("read-only", "workspace-write", "full", or an
     #: object; see sandbox/__init__.py). .crit/settings.json "sandbox" overrides it. None: workspace-write.
     sandbox: Any = None
-
-    @property
-    def is_local(self) -> bool:
-        """The model runs on this PC (``backend: local``): no browser, no sign-in."""
-        return self.backend == BACKEND_LOCAL
 
     @property
     def input_limits(self) -> InputLimits:
@@ -245,7 +194,7 @@ class BotConfig:
 
         Defaults to twice the per-call timeout plus a minute of setup, which is
         generous for a healthy run but still unblocks a waiting CI job when the
-        browser wedges below the Playwright timeout.
+        model server hangs.
         """
         return self.job_timeout_sec_for(0)
 
@@ -330,7 +279,6 @@ def load_config(
     path: str | Path,
     *,
     model_override: str | None = None,
-    cdp_url_override: str | None = None,
 ) -> BotConfig:
     config_path = Path(path)
     if not config_path.is_file():
@@ -352,25 +300,10 @@ def load_config(
         raw, locked = merge_company(company.data, raw)
         log.info(f"config file {company.path}" + (f" (saved copy of {company.cached_at})" if company.cached_at else ""))
 
-    selectors_raw = raw.get("selectors") or {}
-    if not isinstance(selectors_raw, dict):
-        raise ConfigError("selectors must be a JSON object")
-
     backend = backend_kind(raw.get("backend"))
-
-    selectors = Selectors(
-        prompt_input=_clean(selectors_raw.get("prompt_input")),
-        assistant_messages=_clean(selectors_raw.get("assistant_messages")),
-        model_dropdown=_clean(selectors_raw.get("model_dropdown")),
-        model_dropdown_identifier=_clean(
-            selectors_raw.get("model_dropdown_identifier")
-            or raw.get("model_dropdown_identifier")
-        ),
-        model_option=_clean(selectors_raw.get("model_option")),
-        send_button=_clean(selectors_raw.get("send_button")),
-        stop_button=_clean(selectors_raw.get("stop_button")),
-        continue_button=_clean(selectors_raw.get("continue_button")),
-    )
+    if raw.get("selectors") and not _clean(raw.get("backend")):
+        # Before 1.1 a config without "backend" drove a chat page; its selectors give it away.
+        raise ConfigError(_NO_BROWSER)
 
     env_url = env_names.get(ENV_CHAT_URL) if "url" not in locked else ""
     url = env_url or _clean(raw.get("url"))
@@ -385,45 +318,6 @@ def load_config(
         log.debug("model overridden by --model")
     elif env_names.get(ENV_MODEL):
         log.debug(f"model overridden by {ENV_MODEL}")
-    storage_state = (
-        env_names.get(ENV_STORAGE_STATE)
-        or _clean(raw.get("storage_state"))
-        or None
-    )
-    if env_names.get(ENV_STORAGE_STATE):
-        log.debug(f"storage_state overridden by {ENV_STORAGE_STATE}")
-    if storage_state:
-        state_path = Path(storage_state)
-        if not state_path.is_file():
-            raise ConfigError(f"storage_state file not found: {state_path}")
-        storage_state = str(state_path)
-
-    if "cdp_url" in locked:
-        if _clean(cdp_url_override) or env_names.get(ENV_CDP_URL):
-            log.info("cdp_url is set in the config file; --cdp-url / CRIT_CDP_URL ignored")
-        cdp_url_override = None
-    cdp_url = (
-        _clean(cdp_url_override)
-        or (env_names.get(ENV_CDP_URL) if "cdp_url" not in locked else "")
-        or _clean(raw.get("cdp_url"))
-        or None
-    )
-    if _clean(cdp_url_override):
-        log.debug("cdp_url overridden by --cdp-url")
-    elif env_names.get(ENV_CDP_URL):
-        log.debug(f"cdp_url overridden by {ENV_CDP_URL}")
-    # The browser profile is personal: only the user's own config, CRIT_USER_DATA_DIR, or
-    # the default; never a config file shared with others (nor relative to one).
-    own_user_data = "" if shared_file else _clean(own_raw.get("user_data_dir"))
-    if (company is not None and _clean(company.data.get("user_data_dir"))) or (
-        shared_file and _clean(own_raw.get("user_data_dir"))
-    ):
-        log.info("user_data_dir in the config file is ignored: the browser profile is personal "
-                 f"(set it in your own settings or {ENV_USER_DATA_DIR})")
-    raw_user_data = env_names.get(ENV_USER_DATA_DIR) or own_user_data
-    if env_names.get(ENV_USER_DATA_DIR):
-        log.debug(f"user_data_dir overridden by {ENV_USER_DATA_DIR}")
-    user_data_dir = _resolve_user_data_dir(raw_user_data, None if shared_file else config_path)
     queue_dir = _resolve_queue_dir(
         env_names.get(ENV_QUEUE_DIR) or _clean(raw.get("queue_dir")),
         config_path,
@@ -439,86 +333,42 @@ def load_config(
             "model is still a placeholder. Set it with crit config --model NAME "
             "or pass --model / CRIT_MODEL."
         )
-    local = LocalConfig()
-    if backend == BACKEND_LOCAL:
-        url = _local_url(url or DEFAULT_LOCAL_URL, _host_list(raw.get("allowed_hosts")))
-        local = _load_local(raw.get("local"), url)
-        api_key = _local_api_key(own_raw, company, shared_file=shared_file, config_path=config_path, url=url)
-        if api_key:
-            local = replace(local, api_key=api_key)
-    else:
-        if not selectors.prompt_input:
-            raise ConfigError(
-                "selectors.prompt_input is required: crit does not know the page's message box yet. "
-                "Run crit setup to point at it (after crit config --url https://ai.example.com/)"
-            )
-        if not selectors.assistant_messages:
-            raise ConfigError(
-                "selectors.assistant_messages is required: crit does not know where the page shows replies yet. "
-                "Run crit setup to point at them"
-            )
-        if not url:
-            raise ConfigError(
-                "no url is set. Run crit config --config-file /path/to/crit.json or crit config --url https://ai.example.com/ "
-                "(or set CRIT_URL)"
-            )
-        if PLACEHOLDER_URL in url:
-            raise ConfigError(
-                "url is still a placeholder. Set it with "
-                "crit config --url https://ai.example.com/."
-            )
+    url = _local_url(url or DEFAULT_LOCAL_URL, _host_list(raw.get("allowed_hosts")))
+    local = _load_local(raw.get("local"), url)
+    api_key = _local_api_key(own_raw, company, shared_file=shared_file, config_path=config_path, url=url)
+    if api_key:
+        local = replace(local, api_key=api_key)
 
     egress_mode = _egress_mode(raw.get("egress"))
     if company is not None and "egress" in locked and _clean(company.data.get("egress")).lower() == egress.STRICT:
         egress_mode = egress.STRICT  # CRIT_EGRESS=open never loosens the config file's strict
-    page_network = _page_network_mode(raw.get("page_network"))
     allowed_hosts = _host_list(raw.get("allowed_hosts"))
-    if egress_mode == egress.STRICT and cdp_url:
-        raise ConfigError(
-            'egress is "strict", but cdp_url attaches to a browser crit did not start, whose own traffic '
-            'crit cannot limit. Remove cdp_url (crit starts its own browser), or set "egress": "open".'
-        )
     gitlab = _load_gitlab(raw, env="gitlab.base_url" not in locked)
     gitlab = replace(
         gitlab, token=_user_secret(own_raw, company, shared_file, "gitlab", "token", ENV_GITLAB_TOKENS, "--gitlab-token")
     )
     jira = _load_jira(raw, own_raw, company, shared_file, env="jira.base_url" not in locked)
-    site_login = _load_site_login(own_raw, company, shared_file, url if backend != BACKEND_LOCAL else "")
-    proxy_user = _clean(os.environ.get(ENV_PROXY_USER)) or _user_value(own_raw, shared_file, "proxy_login", "username")
-    proxy_password = _user_secret(own_raw, company, shared_file, "proxy_login", "password", ENV_PROXY_PASSWORDS, "--proxy-password")
     egress.configure(
         egress_mode,
-        url if backend != BACKEND_LOCAL else "",
+        url,
         allowed_hosts,
         gitlab_url=gitlab.base_url,
         jira_url=jira.base_url,
-        page_network=page_network,
     )
     integrations.configure(
         gitlab_url=gitlab.base_url, gitlab_token=gitlab.token,
         jira_url=jira.base_url, jira_email=jira.email, jira_token=jira.token,
-        site_user=site_login.username, site_password=site_login.password, site_host=site_login.host,
-        proxy_user=proxy_user, proxy_password=proxy_password,
     )
 
     return BotConfig(
         url=url,
-        selectors=selectors,
         model=model,
         timeout_ms=_positive_int("timeout_ms", raw.get("timeout_ms"), 180_000),
-        idle_ms=_positive_int("idle_ms", raw.get("idle_ms"), 4_000),
         reply_start_ms=_positive_int("reply_start_ms", raw.get("reply_start_ms"), 60_000),
         reply_stall_ms=_positive_int("reply_stall_ms", raw.get("reply_stall_ms"), 90_000),
-        thinking_max_ms=_positive_int("thinking_max_ms", raw.get("thinking_max_ms"), 600_000),
         reply_max_ms=_positive_int("reply_max_ms", raw.get("reply_max_ms"), 1_200_000),
-        storage_state=storage_state,
-        user_data_dir=user_data_dir,
-        cdp_url=cdp_url,
-        allowed_hosts=_host_list(raw.get("allowed_hosts")),
-        filter_chat_page=_bool_field("filter_chat_page", raw.get("filter_chat_page"), False)
-        or (egress_mode == egress.STRICT and page_network == egress.STRICT),
+        allowed_hosts=allowed_hosts,
         egress=egress_mode,
-        page_network=page_network,
         company_config=company.path if company is not None else "",
         queue_dir=queue_dir,
         min_interval_seconds=_non_negative_float(
@@ -582,7 +432,6 @@ def load_config(
         local=local,
         gitlab=gitlab,
         jira=jira,
-        site_login=site_login,
         sandbox=_sandbox_field(raw.get("sandbox")),
         **_redaction_settings(raw),
     )
@@ -608,8 +457,7 @@ def crit_home() -> Path:
     """crit's one folder for everything it keeps for this user (like ``~/.claude``): ``CRIT_HOME``,
     else ``%USERPROFILE%\\.crit`` on Windows and ``~/.crit`` on Linux and macOS.
 
-    Inside: ``config.json`` (the user config), ``browser-profile/`` (the signed-in browser),
-    ``msedge-user-data/`` (for ``user_data_dir: "system"``), ``cache/``, and the self-installed
+    Inside: ``config.json`` (the user config), ``cache/``, and the self-installed
     program in ``app/<version>/`` with its launchers in ``bin/``."""
     override = os.environ.get(ENV_CRIT_HOME, "").strip()
     if override:
@@ -633,11 +481,6 @@ def user_config_path() -> Path:
     return crit_home() / CONFIG_FILE_NAME
 
 
-def default_browser_profile() -> Path:
-    """The browser profile when ``user_data_dir`` is not set: ``browser-profile`` in :func:`crit_home`."""
-    return crit_home() / BROWSER_PROFILE_NAME
-
-
 def legacy_config_dir() -> Path:
     """Where versions before 1.1 kept the user config (``~/.config/critique-bot``,
     ``%APPDATA%\\critique-bot``); :func:`migrate_legacy_files` moves it into :func:`crit_home`."""
@@ -648,23 +491,13 @@ def legacy_config_dir() -> Path:
     return Path(base) / "critique-bot"
 
 
-def _legacy_dedicated_dir() -> Path:
-    if os.name == "nt":
-        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-        return Path(base) / "critique-bot" / DEDICATED_PROFILE_NAME
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "critique-bot" / DEDICATED_PROFILE_NAME
-    return legacy_config_dir() / DEDICATED_PROFILE_NAME
-
-
 _MIGRATED = False
 
 
 def migrate_legacy_files(say: Callable[[str], None] | None = None) -> bool:
-    """Once: move the user config, the saved config-file copy, and the browser profiles from the
-    old folders into :func:`crit_home`. Nothing happens when ``config.json`` is already there or
-    there is no old one. A profile that cannot be moved (the browser has it open) stays, the
-    config is copied instead of moved, and a line says so. True when something moved."""
+    """Once: move the user config and the saved config-file copy from the old folder into
+    :func:`crit_home`. Nothing happens when ``config.json`` is already there or there is no
+    old one. True when something moved."""
     global _MIGRATED
     if _MIGRATED:
         return False
@@ -679,39 +512,18 @@ def migrate_legacy_files(say: Callable[[str], None] | None = None) -> bool:
     except OSError:
         return False
     home = ensure_crit_home()
-    profile_failed = ""
-    for old, new in (
-        (old_dir / DEFAULT_USER_DATA_DIR, default_browser_profile()),
-        (_legacy_dedicated_dir(), home / DEDICATED_PROFILE_NAME),
-    ):
-        if not old.is_dir() or new.exists():
-            continue
-        try:
-            shutil.move(str(old), str(new))
-        except OSError as exc:
-            if new.exists() and old.exists():
-                shutil.rmtree(new, ignore_errors=True)  # a half copy is worse than none
-            profile_failed = profile_failed or (
-                f"The browser profile {old} could not be moved ({getattr(exc, 'strerror', None) or exc}); "
-                f"it stays there. Close the browser and move it to {new}, or sign in again."
-            )
     cache = old_dir / COMPANY_CACHE_NAME
     try:
         if cache.is_file() and not company_cache_path().exists():
             company_cache_path().parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(cache), str(company_cache_path()))
-        if profile_failed:
-            shutil.copy2(old_config, new_config)
-        else:
-            shutil.move(str(old_config), str(new_config))
+        shutil.move(str(old_config), str(new_config))
         if os.name != "nt":
             os.chmod(new_config, 0o600)
     except OSError as exc:
         say(f"crit could not move its settings from {old_dir} to {home}: {exc}")
         return False
     say(f"Moved crit's files to {home}.")
-    if profile_failed:
-        say(profile_failed)
     return True
 
 
@@ -810,7 +622,7 @@ def write_config_file(path: str | Path, data: dict) -> Path:
 
 # --------------------------------------------------------------------------- the config file
 #
-# The config file (internally "company" settings) is the shared file with url, selectors, and
+# The config file (internally "company" settings) is the shared file with url, egress, and
 # the rest, that a team hands out; the user config only names it (``config_file``).
 
 #: User config key naming the config file (an absolute path, UNC kept as given).
@@ -822,15 +634,15 @@ COMPANY_FILE_NAME = "crit.json"
 COMPANY_CACHE_NAME = "config-file.cache.json"
 
 #: Keys the company file decides when it sets them; the user's own value is ignored.
-#: ``selectors`` (key by key) and ``gitlab.base_url`` are locked the same way, ``egress``
-#: and ``page_network`` may only be tightened, and ``redact_terms`` are added together.
-COMPANY_LOCKED_KEYS = ("url", "backend", "allowed_hosts", "egress", "page_network", "redact_pii", "local", "cdp_url")
+#: ``gitlab.base_url`` is locked the same way, ``egress`` may only be tightened, and
+#: ``redact_terms`` are added together.
+COMPANY_LOCKED_KEYS = ("url", "backend", "allowed_hosts", "egress", "redact_pii", "local")
 #: Every top-level key crit knows; others in a company file are reported (log.info) and ignored.
 KNOWN_CONFIG_KEYS = frozenset(
     {
-        "url", "backend", "selectors", "model", "model_dropdown_identifier", "timeout_ms", "idle_ms",
-        "reply_start_ms", "reply_stall_ms", "thinking_max_ms", "reply_max_ms", "allowed_hosts",
-        "filter_chat_page", "egress", "page_network", "storage_state", "user_data_dir", "cdp_url", "queue_dir",
+        "url", "backend", "model", "timeout_ms",
+        "reply_start_ms", "reply_stall_ms", "reply_max_ms", "allowed_hosts",
+        "egress", "queue_dir",
         "min_interval_seconds", "interval_jitter_seconds", "turn_pause_seconds", "max_parallel_tabs",
         "max_attempts", "result_retention", "job_timeout_seconds", "max_prompt_chars", "max_file_chars",
         "max_files", "max_read_bytes", "local", "gitlab", "gitlab_base_url", "redact_terms", "redact_pii",
@@ -932,33 +744,22 @@ def validate_company_data(data: object, path: str) -> dict:
     if unknown:
         log.info(f"config file {path}: keys this version of crit does not know, ignored: {', '.join(unknown)}")
     try:
-        backend = backend_kind(data.get("backend"))
-        if data.get("selectors") is not None and not isinstance(data.get("selectors"), dict):
-            raise ConfigError("selectors must be a JSON object")
+        backend_kind(data.get("backend"))
         _host_list(data.get("allowed_hosts"))
         redact_term_list(data.get("redact_terms"))
         if data.get("redact_pii") is not None:
             _bool_field("redact_pii", data.get("redact_pii"), True)
-        for key in ("egress", "page_network"):
-            value = data.get(key)
-            if value is not None and str(value).strip().lower() not in egress.MODES:
-                raise ConfigError(f'{key} must be "strict" or "open", not {value!r}')
+        value = data.get("egress")
+        if value is not None and str(value).strip().lower() not in egress.MODES:
+            raise ConfigError(f'egress must be "strict" or "open", not {value!r}')
         if data.get("local") is not None and not isinstance(data.get("local"), dict):
             raise ConfigError("local must be a JSON object")
         if data.get("gitlab") is not None and not isinstance(data.get("gitlab"), dict):
             raise ConfigError("gitlab must be a JSON object")
     except ConfigError as exc:
         raise ConfigError(f"{path}: {exc}") from exc
-    selectors = data.get("selectors") or {}
-    missing = []
     if not _clean(data.get("url")):
-        missing.append("url")
-    if backend == BACKEND_BROWSER:
-        for key in ("prompt_input", "assistant_messages"):
-            if not _clean(selectors.get(key)):
-                missing.append(f"selectors.{key}")
-    if missing:
-        raise ConfigError(f"{path} is missing: {', '.join(missing)}")
+        raise ConfigError(f"{path} is missing: url")
     return {key: value for key, value in data.items() if key != COMPANY_CONFIG_KEY}
 
 
@@ -1054,7 +855,7 @@ def find_company_settings(raw: dict | None = None) -> CompanySettings | None:
 
 
 def _tighter(company: object, user: object) -> object:
-    """egress / page_network: the user may tighten the company's "open" to "strict", never loosen."""
+    """egress: the user may tighten the company's "open" to "strict", never loosen."""
     if _clean(company).lower() == egress.OPEN and _clean(user).lower() == egress.STRICT:
         return egress.STRICT
     return company
@@ -1063,13 +864,11 @@ def _tighter(company: object, user: object) -> object:
 def merge_company(company: dict, user: dict) -> tuple[dict, frozenset[str]]:
     """Built-in defaults < ``company`` < ``user``, with the company's locked keys kept.
 
-    Returns the merged object and the locked keys the company set (``selectors.<key>`` and
-    ``gitlab.base_url`` for nested ones). ``redact_terms`` are both lists together.
+    Returns the merged object and the locked keys the company set (``gitlab.base_url`` and
+    ``jira.base_url`` for nested ones). ``redact_terms`` are both lists together.
     """
     merged = {key: value for key, value in company.items() if key != COMPANY_CONFIG_KEY}
     locked = {key for key in COMPANY_LOCKED_KEYS if key in company}
-    company_selectors = company.get("selectors") if isinstance(company.get("selectors"), dict) else {}
-    locked |= {f"selectors.{key}" for key in company_selectors}
     company_gitlab = company.get("gitlab") if isinstance(company.get("gitlab"), dict) else {}
     if _clean(company_gitlab.get("base_url")):
         locked.add("gitlab.base_url")
@@ -1077,15 +876,11 @@ def merge_company(company: dict, user: dict) -> tuple[dict, frozenset[str]]:
     if _clean(company_jira.get("base_url")):
         locked.add("jira.base_url")
     for key, value in user.items():
-        if key in ("egress", "page_network") and key in company:
+        if key == "egress" and key in company:
             merged[key] = _tighter(company[key], value)
         elif key in locked:
             if value != company.get(key):
                 log.info(f"{key} is set in the config file; the value in your settings is not used")
-        elif key == "selectors" and isinstance(value, dict):
-            merged["selectors"] = {**value, **company_selectors}
-        elif key == "model_dropdown_identifier" and "selectors.model_dropdown_identifier" in locked:
-            continue
         elif key == "redact_terms" and "redact_terms" in company and isinstance(value, list):
             merged["redact_terms"] = list(redact_term_list(company.get("redact_terms"))) + value
         elif key == "gitlab" and isinstance(value, dict):
@@ -1140,46 +935,21 @@ def clean_gitlab_url(value: str) -> str:
     return f"{parts.scheme}://{host}{port}{path}"
 
 
-#: Starter selectors for a chat page nobody has picked elements on yet. They match the
-#: common shapes; ``crit setup`` replaces them with the page's own.
-STARTER_SELECTORS: dict = {
-    "model_dropdown": "",
-    "model_dropdown_identifier": "",
-    "model_option": "",
-    "prompt_input": "textarea, [contenteditable='true'][role='textbox']",
-    "send_button": "button[type='submit'], button[aria-label='Send' i]",
-    "stop_button": "button[aria-label*='Stop' i]",
-    "assistant_messages": "[data-message-author-role='assistant'], .assistant-message",
-}
-
-SELECTOR_KEYS = (
-    "prompt_input",
-    "assistant_messages",
-    "send_button",
-    "stop_button",
-    "continue_button",
-    "model_dropdown",
-    "model_dropdown_identifier",
-    "model_option",
-)
-
-
 def backend_kind(value: object) -> str:
-    """``browser`` or ``local`` for the ``backend`` key; anything else is an error.
+    """``local`` for the ``backend`` key (or nothing); anything else is an error.
 
-    ``browser`` (also ``web``, ``playwright``, ``ui``, ``chat``, or nothing) drives the chat
-    page in Edge. ``local`` (also ``llama.cpp``, ``llama-server``, ``lmstudio``, ``vllm``,
-    ``openai-compatible``) calls a model over the OpenAI-compatible API.
+    ``local`` (also ``llama.cpp``, ``llama-server``, ``lmstudio``, ``vllm``,
+    ``openai-compatible``) calls a model over the OpenAI-compatible API, the only backend.
     """
     key = _clean(value).lower().replace("_", "-").replace(" ", "-")
     if key == "ollama":
         raise ConfigError(_NO_OLLAMA)
     if key in _BROWSER_ALIASES:
-        return BACKEND_BROWSER
+        raise ConfigError(_NO_BROWSER)
     if key in _LOCAL_ALIASES:
         return BACKEND_LOCAL
     raise ConfigError(
-        f"backend {value!r} is not supported. Use browser (a web page in Edge) or local "
+        f"backend {value!r} is not supported. Use local "
         "(a model behind an OpenAI-compatible server such as llama.cpp's llama-server)."
     )
 
@@ -1192,16 +962,6 @@ def _egress_mode(value: object) -> str:
     mode = str(raw).strip().lower()
     if mode not in egress.MODES:
         raise ConfigError(f'egress must be "strict" or "open", not {raw!r}')
-    return mode
-
-
-def _page_network_mode(value: object) -> str:
-    """config.json "page_network": "open" (the default: the page loads its own sites) or "strict"."""
-    if value is None or value == "":
-        return egress.OPEN
-    mode = str(value).strip().lower()
-    if mode not in egress.MODES:
-        raise ConfigError(f'page_network must be "open" or "strict", not {value!r}')
     return mode
 
 
@@ -1385,10 +1145,6 @@ def _load_jira(raw: dict, own: dict, company: "CompanySettings | None", shared_f
     return JiraConfig(base_url=base_url, email=email, token=token)
 
 
-ENV_SITE_USER = "CRIT_SITE_USER"
-ENV_SITE_PASSWORDS = ("CRIT_SITE_PASSWORD",)
-ENV_PROXY_USER = "CRIT_PROXY_USER"
-ENV_PROXY_PASSWORDS = ("CRIT_PROXY_PASSWORD",)
 
 
 def _user_value(own: dict, shared_file: bool, section: str, key: str) -> str:
@@ -1399,18 +1155,6 @@ def _user_value(own: dict, shared_file: bool, section: str, key: str) -> str:
         return _secret_in(read_config_dict(user_config_path()), section, key)
     except (ConfigError, OSError):
         return ""
-
-
-def _load_site_login(own: dict, company: "CompanySettings | None", shared_file: bool, url: str) -> SiteLoginConfig:
-    """``site_login``: the person's own username and password for the chat site's HTTP sign-in."""
-    from urllib.parse import urlsplit
-
-    username = _clean(os.environ.get(ENV_SITE_USER)) or _user_value(own, shared_file, "site_login", "username")
-    password = _user_secret(own, company, shared_file, "site_login", "password", ENV_SITE_PASSWORDS, "--site-password")
-    host = _user_value(own, shared_file, "site_login", "host").lower().rstrip(".")
-    if not host and url:
-        host = (urlsplit(url).hostname or "").lower().rstrip(".")
-    return SiteLoginConfig(username=username, password=password, host=host)
 
 
 def _local_api_key(own: dict, company: "CompanySettings | None", *, shared_file: bool,
@@ -1457,40 +1201,6 @@ def _local_api_key(own: dict, company: "CompanySettings | None", *, shared_file:
     return key
 
 
-def dedicated_edge_user_data_dir() -> Path:
-    """crit's own Edge profile for ``user_data_dir: "system"``: ``msedge-user-data`` in crit's folder,
-    outside Chromium's default User Data directory.
-
-    A sibling named ``User Data-critique-bot`` still string-prefix-matches
-    Windows ``User Data``, so Chromium 136+ treats it as the daily profile and
-    CDP returns HTTP 403.
-    """
-    return crit_home() / DEDICATED_PROFILE_NAME
-
-
-def system_edge_user_data_dir() -> Path:
-    """Microsoft Edge user-data directory for the signed-in desktop profile."""
-    if sys.platform == "win32":
-        base = os.environ.get("LOCALAPPDATA") or str(
-            Path.home() / "AppData" / "Local"
-        )
-        return Path(base) / "Microsoft" / "Edge" / "User Data"
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "Microsoft Edge"
-    snap = (
-        Path.home()
-        / "snap"
-        / "microsoft-edge"
-        / "current"
-        / ".config"
-        / "microsoft-edge"
-    )
-    standard = Path.home() / ".config" / "microsoft-edge"
-    if snap.is_dir() and not standard.is_dir():
-        return snap
-    return standard
-
-
 def _resolve_queue_dir(value: str, config_path: Path) -> str:
     """Shared inbox for worker + submit. Relative paths are next to config.json."""
     raw = value.strip() if value else ""
@@ -1518,33 +1228,6 @@ def _is_shared_config_file(config_path: Path) -> bool:
         return any(here == Path(item).resolve() for item in shared)
     except OSError:
         return False
-
-
-def _resolve_user_data_dir(value: str, config_path: Path | None = None) -> str:
-    """The browser profile folder. A relative path is next to config.json, never in the
-    folder crit happens to run from: the profile holds the signed-in session's cookies,
-    and a project folder is where they could be committed or shared.
-
-    Not set (or the old relative default ``.edge-profile``): :func:`default_browser_profile`,
-    ``browser-profile`` in crit's folder, on every system."""
-    raw = value or DEFAULT_USER_DATA_DIR
-    if raw.lower() in {"system", "default"}:
-        resolved = str(system_edge_user_data_dir())
-        log.debug(f"user_data_dir {raw!r} -> system profile {resolved}")
-        return resolved
-    if raw == DEFAULT_USER_DATA_DIR:
-        # Resolved like every other profile path (on Windows a short 8.3 home such as
-        # RUNNER~1 becomes the long name, so the same profile is always the same string).
-        resolved = str(default_browser_profile().resolve())
-        log.debug(f"user_data_dir {raw!r} -> {resolved}")
-        return resolved
-    path = Path(raw).expanduser()
-    if not path.is_absolute():
-        base = Path(config_path).parent if config_path is not None else user_config_path().parent
-        path = base / path
-    resolved = str(path.resolve())
-    log.debug(f"user_data_dir {raw!r} -> {resolved}")
-    return resolved
 
 
 def _load_gitlab(raw: dict, *, env: bool = True) -> GitLabConfig:

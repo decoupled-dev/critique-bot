@@ -73,7 +73,7 @@ def _setup_model_api_session(chat: _Chat, options: dict[str, Any], slog: Any) ->
     """For a model API session: compaction by context pressure, and llama.cpp slot pinning.
 
     ``_context_window`` in ``options`` is the backend's context window (run_agent sets it for
-    a local server). The web chat has none and keeps its size/turn/time rotation.
+    a local server). Without one the chat keeps its size/turn/time rotation.
     """
     from critique_bot import compaction
 
@@ -213,7 +213,7 @@ def _resume_from_log(chat: _Chat, slog: Any) -> tuple[bool, str]:
     """Rebuild the conversation from the session log. (restored, a note for the first message).
 
     A model API session gets its message list back (``replace_history``), up to the last
-    complete turn. A session without one (the web chat) starts a new chat whose first
+    complete turn. A session without one starts a new chat whose first
     message carries a summary of the log.
     """
     events = slog.events()
@@ -351,10 +351,9 @@ def _session_settings(config: BotConfig, home: BotHome) -> dict[str, Any]:
     # The environment snapshot (engine/loop.py) has the git summary; SESSION keeps the date.
     git = isinstance(home.settings, dict) and home.settings.get("environment_snapshot") is False
     values: dict[str, Any] = {"_first_turn_context": prompt_build.session_context(home.root, git=git)}
-    if config.is_local:
-        window = model_api.context_tokens(config)
-        if window:
-            values["_context_window"] = int(window)
+    window = model_api.context_tokens(config)
+    if window:
+        values["_context_window"] = int(window)
     return values
 
 

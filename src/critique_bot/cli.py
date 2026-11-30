@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from critique_bot import config_prompts, env_names, log, model_api, privacy
+from critique_bot import config_prompts, env_names, log, privacy
 from critique_bot.config import (
     BotConfig,
     ConfigError,
@@ -535,7 +535,6 @@ def _run_chat_session(session, config, first_prompt: str) -> list[dict[str, str]
     def send(payload: str) -> None:
         reply = session.send(payload)
         _print_assistant(reply)
-        config_prompts.offer_blocked_hosts()
         if not reply.strip():
             log.warn("assistant returned an empty reply")
         turns.append({"role": "user", "content": payload})
@@ -575,8 +574,8 @@ def build_parser() -> argparse.ArgumentParser:
         usage="crit [MODE] [options] [TASK or FILE ...]",
         description=(
             "One command for everything crit does. The first word picks the mode; "
-            "with no mode word crit runs the local coding agent. The model is a web page "
-            "in Edge or a model on this PC (see crit config)."
+            "with no mode word crit runs the local coding agent. The model runs in a model "
+            "server on this PC or the network (see crit config)."
         ),
         epilog=(
             "modes:\n"
@@ -587,8 +586,8 @@ def build_parser() -> argparse.ArgumentParser:
             "\n"
             "service commands:\n"
             "  crit config             see or change the settings (crit config --help)\n"
-            "  crit setup              web UI to pick the page's selectors by clicking\n"
-            "  crit worker             queue worker on the runner PC (owns the signed-in Edge)\n"
+            "  crit setup              ask the setup questions again (model server, model)\n"
+            "  crit worker             queue worker on the runner PC\n"
             "  crit submit             enqueue a review for the worker and wait for it\n"
             "  crit queue-status       worker liveness, queued jobs, recent results\n"
             "  crit gitlab-post        post review.md on a GitLab merge request\n"
@@ -682,20 +681,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--output-dir",
         default="out",
-        help="directory for the reply (review.md, reply.md, or chat.md), JSON, and failure screenshots",
-    )
-    parser.add_argument(
-        "--headed",
-        action="store_true",
-        help="show the browser window (a missing Edge profile opens the window on its own)",
-    )
-    parser.add_argument(
-        "--cdp-url",
-        help="attach to a running Edge (e.g. http://127.0.0.1:9222) instead of launching a new window",
+        help="directory for the reply (review.md, reply.md, or chat.md) and its JSON",
     )
     parser.add_argument(
         "--model",
-        help="override config/env model name (visible dropdown label)",
+        help="override config/env model name",
     )
     parser.add_argument(
         "--prompt-template",
@@ -833,26 +823,15 @@ def _log_config(config) -> None:
             url=config.url or None,
             model=config.model or "(none)",
             timeout_ms=config.timeout_ms,
-            idle_ms=config.idle_ms,
             max_prompt_chars=config.max_prompt_chars,
             max_file_chars=config.max_file_chars,
             max_files=config.max_files,
             max_read_bytes=config.max_read_bytes,
-            user_data_dir=config.user_data_dir,
-            cdp_url=config.cdp_url,
             queue_dir=config.queue_dir,
             min_interval_seconds=config.min_interval_seconds,
             interval_jitter_seconds=config.interval_jitter_seconds,
             turn_pause_seconds=config.turn_pause_seconds,
             max_parallel_tabs=config.max_parallel_tabs,
-            storage_state=config.storage_state,
-            prompt_input=config.selectors.prompt_input,
-            send_button=config.selectors.send_button or "(Enter)",
-            assistant_messages=config.selectors.assistant_messages,
-            model_dropdown=config.selectors.model_dropdown or "(auto)",
-            model_dropdown_identifier=(
-                config.selectors.model_dropdown_identifier or "(none)"
-            ),
             gitlab_base_url=config.gitlab.base_url or "(none)",
         )
     )
@@ -876,9 +855,8 @@ def _ci_meta() -> dict[str, str]:
 def _copy_job_results(src: Path, dest: Path, stem: str) -> None:
     """Copy the review and its status into the CI job's output folder.
 
-    ``job.json`` (the whole prompt, source included) and a failure's ``screenshot.png`` and
-    ``page.html`` (the signed-in chat page, with the list of other conversations) stay in the
-    worker's queue folder on this PC: the output folder is uploaded as a CI artifact.
+    ``job.json`` (the whole prompt, source included) stays in the worker's queue folder on
+    this PC: the output folder is uploaded as a CI artifact.
     """
     dest.mkdir(parents=True, exist_ok=True)
     names = (
@@ -903,20 +881,11 @@ def build_worker_parser() -> argparse.ArgumentParser:
         prog="crit worker",
         description=(
             "Keep one worker process open and process review jobs from the "
-            "on-disk queue. One signed-in Edge instance. GitLab jobs "
+            "on-disk queue against the model server. GitLab jobs "
             "should call `crit submit`, not this command."
         ),
     )
     parser.add_argument("--config", help="settings file (default: the one crit config shows)")
-    parser.add_argument(
-        "--headed",
-        action="store_true",
-        help="show the browser window (a missing Edge profile opens the window on its own)",
-    )
-    parser.add_argument(
-        "--cdp-url",
-        help="attach to a running Edge (e.g. http://127.0.0.1:9222)",
-    )
     parser.add_argument("--model", help="override config/env model name")
     parser.add_argument(
         "--logs",
@@ -941,7 +910,7 @@ SUBCOMMANDS = {
     "config": "see or change crit's settings (crit config --help)",
     "worker": "run the long-lived queue worker on the runner PC",
     "submit": "enqueue a review and wait for the worker to finish it",
-    "setup": "open a local web UI to configure selectors by clicking them",
+    "setup": "ask the setup questions again: the model server and the model (like crit configure)",
     "queue-status": "show worker liveness, queued jobs, and recent results",
     "gitlab-post": "post the review on a GitLab merge request",
     "eval": "measure crit (or opencode) on a suite of real tasks (crit eval --help)",
@@ -1094,28 +1063,19 @@ def _agent_confirm(question: str) -> bool:
     return str(answer or "").strip().lower().startswith("y")
 
 
-def _blocked_hosts() -> list[str]:
-    """Sites the chat page was blocked from (only when the browser was used in this process)."""
-    if "critique_bot.webchat" not in sys.modules:
-        return []
-    hooks = model_api.backend_hooks("browser")
-    return hooks.drain_blocked_hosts() if hooks is not None else []
-
-
 def _enable_prompts(args: argparse.Namespace, config_path: str | Path, *, agent_ui: bool = False) -> None:
-    """Ask for settings as they are needed (blocked sites, GitLab address), in a terminal only."""
+    """Ask for settings as they are needed (the GitLab address), in a terminal only."""
     if not _may_ask(args):
         return
     config_prompts.enable(
         config_path,
         confirm=_agent_confirm if agent_ui else None,
-        drain=_blocked_hosts,
     )
 
 
 def _main(argv: list[str] | None = None) -> int:
-    # Before anything starts: telemetry and update checks off for crit, Playwright,
-    # the browser, and every program crit runs (see privacy.py).
+    # Before anything starts: telemetry and update checks off for crit and every
+    # program crit runs (see privacy.py).
     privacy.apply_to_process()
     log.configure_stdio()
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -1246,7 +1206,6 @@ def _main_serve(argv: list[str]) -> int:
                         help="listen on this address instead of 127.0.0.1 (another machine's reach needs --insecure)")
     parser.add_argument("--insecure", action="store_true",
                         help="allow a non-loopback --listen address without TLS (a trusted network only)")
-    parser.add_argument("--headed", action="store_true", help="web chat backend: show the browser")
     args = parser.parse_args(argv)
     host = args.listen or server.DEFAULT_HOST
     try:
@@ -1259,7 +1218,7 @@ def _main_serve(argv: list[str]) -> int:
         return found
     config, home = found
     try:
-        app = server.CritServer(Engine(config, home, headed=args.headed), host=host, port=args.port,
+        app = server.CritServer(Engine(config, home), host=host, port=args.port,
                                 insecure=args.insecure)
     except server.ServerError as exc:
         log.notice(f"crit serve: {exc}")
@@ -1424,17 +1383,13 @@ def _main_worker(argv: list[str]) -> int:
     if isinstance(found, int):
         return found
     try:
-        config = load_config(
-            found,
-            model_override=args.model,
-            cdp_url_override=args.cdp_url,
-        )
+        config = load_config(found, model_override=args.model)
         _log_config(config)
     except ConfigError as exc:
         return _config_error(exc)
     from critique_bot.worker import run_worker
 
-    return run_worker(config, headed=bool(args.headed))
+    return run_worker(config)
 
 
 def _main_submit(argv: list[str]) -> int:
@@ -1444,7 +1399,7 @@ def _main_submit(argv: list[str]) -> int:
     parser.prog = "crit submit"
     parser.description = (
         "Enqueue a review on the runner worker and wait for review.md. "
-        "The worker owns the signed-in Edge; this command does not launch a browser."
+        "The worker talks to the model server; this command does not."
     )
     _add_submit_args(parser)
     args = parser.parse_args(argv)
@@ -1465,8 +1420,6 @@ def _main_submit(argv: list[str]) -> int:
         return _config_error(
             ConfigError("submit runs the one-shot review; the worker does not run --deep reviews yet")
         )
-    if args.headed:
-        log.warn("--headed is ignored on submit; the worker owns the browser")
     found = _find_config(args.config, args.repo_dir, ask=False)
     if isinstance(found, int):
         return found
@@ -1484,11 +1437,7 @@ def _main_submit(argv: list[str]) -> int:
         )
     )
     try:
-        config = load_config(
-            args.config,
-            model_override=args.model,
-            cdp_url_override=args.cdp_url,
-        )
+        config = load_config(args.config, model_override=args.model)
         _log_config(config)
         payload = _build_prompt_payload(args, mode, config.input_limits, config)
     except EmptyDiff:
@@ -1547,50 +1496,24 @@ def _main_submit(argv: list[str]) -> int:
 
 
 def _main_setup(argv: list[str]) -> int:
-    hooks = model_api.backend_hooks("browser")
-    if hooks is None:
-        print("crit setup configures the web UI backend, which is not installed in this crit. "
-              "Install it with: pip install 'critique-bot[webchat]'", file=sys.stderr)
-        return 2
-    run_setup, DEFAULT_PORT = hooks.setup_command()
-
+    """``crit setup``: the first-run questions again (the model server and the model)."""
     parser = argparse.ArgumentParser(
         prog="crit setup",
-        description=(
-            "Open a small web UI on 127.0.0.1 to pick the page's selectors "
-            "by clicking them in a real browser window, and run a live test. "
-            "Writes the result to your config file."
-        ),
+        description="Ask the setup questions again: the model server, the model, and names to hide. "
+        "Writes your settings file (crit config changes single settings without questions).",
     )
     parser.add_argument("--config", help="settings file (default: the one crit config shows)")
-    parser.add_argument(
-        "--port",
-        type=int,
-        default=DEFAULT_PORT,
-        help=f"port to listen on (default: {DEFAULT_PORT}; 0 picks a free one)",
-    )
-    parser.add_argument(
-        "--open",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="open the page in your default browser (default: on)",
-    )
-    parser.add_argument(
-        "--logs",
-        action=argparse.BooleanOptionalAction,
-        default=False,
-        help="write diagnostic logs to stderr (default: off)",
-    )
     args = parser.parse_args(argv)
-    log.configure(enabled=bool(args.logs))
-    if args.config:
-        target = Path(args.config)
-    else:
-        found = _find_config(None)
-        if isinstance(found, int):
-            return found
-        target = found
-    return run_setup(target, port=args.port, open_page=bool(args.open))
+    from critique_bot.config_cmd import resolve_config_path
+
+    if not _may_ask():
+        return _config_error(ConfigError("crit setup needs a terminal to ask its questions; use crit config instead"))
+    try:
+        location = resolve_config_path(args.config, ".")
+    except ConfigError as exc:
+        return _config_error(exc)
+    found = _first_run_wizard(location.path, reconfigure=True)
+    return found if isinstance(found, int) else 0
 
 
 def _main_queue_status(argv: list[str]) -> int:
@@ -1912,7 +1835,7 @@ def _main_agent(args: argparse.Namespace) -> int:
             update_settings(home, role=detected)
             log.info(f"Role for this project: {role_label(detected)} (change with: crit --role <name>)")
 
-    # The style and the sign-in welcome are once per user, not per project.
+    # The style and the welcome are once per user, not per project.
     from critique_bot.config import set_user_preferences, user_preferences
 
     prefs = user_preferences()
@@ -1934,20 +1857,13 @@ def _main_agent(args: argparse.Namespace) -> int:
         log.notice(NOT_SET_UP)
         return 1
     try:
-        config = load_config(
-            config_path,
-            model_override=args.model,
-            cdp_url_override=args.cdp_url,
-        )
+        config = load_config(config_path, model_override=args.model)
         _log_config(config)
     except ConfigError as exc:
         return _config_error(exc)
     _enable_prompts(args, config_path, agent_ui=True)
 
     if welcome:
-        # A local model has no sign-in: the first run goes straight to the task.
-        if not config.is_local and not _welcome_login(config):
-            return 0 if not has_task else 1
         set_user_preferences(welcomed=True)
 
     task = ""
@@ -1981,12 +1897,10 @@ def _main_agent(args: argparse.Namespace) -> int:
         task,
         max_rounds=rounds,
         output_dir=output_dir,
-        headed=bool(args.headed),
         approve_mode=_agent_mode(args),
         role=role_flag,
         **({"resume": args.resume_session} if getattr(args, "resume_session", None) else {}),
     )
-    config_prompts.offer_blocked_hosts()
     return code
 
 
@@ -2034,7 +1948,7 @@ def _main_agent_acp(args: argparse.Namespace) -> int:
         log.notice(f"crit stopped: {exc}. {log.details_hint()}")
         raise
     finally:
-        # Told to a client still waiting on session/new (no config.json, sign-in needed, ...).
+        # Told to a client still waiting on session/new (no config.json, ...).
         errors = [line for line in tail.text.splitlines() if line.lower().startswith("error")]
         lines = [line for line in tail.text.splitlines() if line.strip()]
         agent_acp.finish(code, errors[-1] if errors else (lines[-1] if lines else ""))
@@ -2050,32 +1964,6 @@ def _agent_mode(args: argparse.Namespace) -> str | None:
     if getattr(args, "auto_approve", False):
         return "auto"
     return None
-
-
-def _welcome_login(config: BotConfig) -> bool:
-    """Ask to sign in, then open Edge. False means stop before the session."""
-    from critique_bot.welcome import ask_login
-
-    hooks = model_api.backend_hooks("browser")
-    if hooks is None:
-        log.notice("Problem: the web UI backend is not installed. Install it with: pip install 'critique-bot[webchat]'")
-        return False
-
-    if not ask_login():
-        print(
-            "Sign in later by running crit again and opening the login window.",
-            file=sys.stderr,
-        )
-        return False
-    if hooks.needs_visible_login(config.user_data_dir, config.storage_state):
-        try:
-            hooks.login(config)
-        except model_api.BackendError as exc:
-            log.notice(f"Problem: {exc}")
-            return False
-        return True
-    print("Already signed in.", file=sys.stderr)
-    return True
 
 
 def _apply_tool_flags(args: argparse.Namespace, home) -> None:
@@ -2119,7 +2007,7 @@ def _main_review_agent(args: argparse.Namespace, output_dir: Path) -> int:
     workspace = Path(args.repo_dir).resolve()
     rounds = args.max_rounds or review_agent.DEFAULT_MAX_ROUNDS
     try:
-        config = load_config(args.config, model_override=args.model, cdp_url_override=args.cdp_url)
+        config = load_config(args.config, model_override=args.model)
         _log_config(config)
         _enable_prompts(args, args.config, agent_ui=True)
         limits = config.input_limits
@@ -2150,9 +2038,7 @@ def _main_review_agent(args: argparse.Namespace, output_dir: Path) -> int:
         answer=review_agent.CONTRACT,
         role=CODE_REVIEWER,
         max_rounds=rounds,
-        headed=bool(args.headed),
     )
-    config_prompts.offer_blocked_hosts()
     review = review_agent.review_text(turns)
     if not review:
         message = "the agent review ended without a review; the transcript is in .crit/sessions"
@@ -2203,7 +2089,6 @@ def _main_run(argv: list[str]) -> int:
     if mode == MODE_REVIEW and _review_engine(args) == REVIEW_AGENT:
         return _main_review_agent(args, output_dir)
     stem = OUTPUT_STEM[mode]
-    headed = args.headed
     log.info(
         "crit starting "
         + log.kv(
@@ -2214,8 +2099,6 @@ def _main_run(argv: list[str]) -> int:
             patch_file=args.patch_file or ("(stdin)" if mode == MODE_REVIEW else None),
             files=",".join(list(args.files or []) + list(args.paths or [])) or None,
             output_dir=str(output_dir),
-            headed=headed,
-            cdp_url=args.cdp_url,
             model_override=args.model,
             prompt_template=args.prompt_template,
             logs=args.logs,
@@ -2223,11 +2106,7 @@ def _main_run(argv: list[str]) -> int:
     )
 
     try:
-        config = load_config(
-            args.config,
-            model_override=args.model,
-            cdp_url_override=args.cdp_url,
-        )
+        config = load_config(args.config, model_override=args.model)
         _log_config(config)
         _enable_prompts(args, args.config)
         payload = _build_prompt_payload(args, mode, config.input_limits, config)
@@ -2246,7 +2125,7 @@ def _main_run(argv: list[str]) -> int:
     completion: dict | None = None
     try:
         setup_msg = "Starting..."
-        provider = open_provider(config, headed=headed)
+        provider = open_provider(config)
         with ExitStack() as stack:
             with log.loading(setup_msg):
                 stack.enter_context(provider)
@@ -2271,11 +2150,9 @@ def _main_run(argv: list[str]) -> int:
                     log.exception("conversation flow failed")
                     save_failure(session, output_dir)
                     raise
-        config_prompts.offer_blocked_hosts()
     except (BackendError, ChatError) as exc:
         log.error(str(exc))
         log.notice(f"Problem: {exc}")
-        config_prompts.offer_blocked_hosts()
         return 1
     except Exception as exc:
         log.exception(f"unexpected failure: {exc}")

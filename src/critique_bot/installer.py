@@ -453,7 +453,7 @@ def _remove_path_lines() -> list[Path]:
 
 
 def _old_folders() -> list[Path]:
-    """The folders versions before 1.0.1 used for settings, the browser profile and the program."""
+    """The folders versions before 1.0.1 used for settings, the old browser profile and the program."""
     from critique_bot import config
 
     folders = [config.legacy_config_dir(), legacy_install_root()]
@@ -580,14 +580,14 @@ def uninstall(*, say=print) -> int:
                 failed = [path for path in failed if not (_inside(path, locked) or path == locked)]
 
     if deb:
-        say("crit is removed (settings and sign-in). Project .crit folders were kept.")
+        say("crit is removed (settings). Project .crit folders were kept.")
         say("Run: sudo apt purge crit")
     elif running is None:
-        say("crit is removed (settings and sign-in). Project .crit folders were kept.")
+        say("crit is removed (settings). Project .crit folders were kept.")
     else:
-        say("crit is removed (settings, sign-in, and program). Project .crit folders were kept.")
+        say("crit is removed (settings and program). Project .crit folders were kept.")
     if failed:
-        say(f"Could not remove (in use; close the browser or crit and delete by hand): {', '.join(str(p) for p in failed)}")
+        say(f"Could not remove (in use; close crit and delete by hand): {', '.join(str(p) for p in failed)}")
     return 0
 
 
@@ -612,7 +612,7 @@ def main_uninstall(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="crit uninstall",
         description=(
-            "Remove crit for this user, without asking: the program, settings, sign-in (browser profile), "
+            "Remove crit for this user, without asking: the program, settings, a browser profile of older versions, "
             "cache and logs in ~/.crit, the files of older versions, and crit's PATH entries "
             "(on Windows also the Installed apps entry). Projects' own .crit folders are kept. "
             "For the .deb package, run sudo apt purge crit afterwards."

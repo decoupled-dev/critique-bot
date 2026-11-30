@@ -3,10 +3,10 @@
 # Linux bash template: .gitlab-ci.yml at the repo root.
 # Full setup: docs/gitlab-ci.md
 #
-# This job does not talk to Edge. It only:
+# This job does not talk to the model. It only:
 #   1. submit  — build the MR diff, enqueue, wait for out/review.md
 #   2. gitlab-post — turn that review into MR summary + inline comments
-# The long-running worker on this PC owns the signed-in browser.
+# The long-running worker on this PC is the only process that talks to the model server.
 #
 # Original files. Do not add --patch-file or --file here.
 # submit (no --patch-file) owns the checkout work:
@@ -19,8 +19,8 @@
 #       (default 120000) → one prompt on the job.
 #     - Larger MR: original files are staged on the job (one body each,
 #       cap max_files, default 80) plus the review prompt/patch.
-# The worker is chat-only: it pastes whatever submit queued (one paste,
-# or prime + each staged file + review). File-by-file reviews take
+# The worker only talks to the model: it sends whatever submit queued (one
+# message, or prime + each staged file + review). File-by-file reviews take
 # longer; this job waits 30 minutes (--wait-timeout 1800) and times out at 1h.
 #
 # PowerShell (do not convert $CRIT_BIN to $env:CRIT_BIN):
@@ -40,8 +40,7 @@
 # Runner PC requirements:
 #   - A project or group runner tagged `crit` (shell executor, not Docker)
 #     so the job sees the same queue directory as the long-running worker.
-#   - Microsoft Edge or Google Chrome, signed in once (`crit worker --headed`
-#     or one-shot `--headed`).
+#   - A model server the worker can reach (config.json "url").
 #   - Worker already running: packaging/worker-start.ps1 at logon or a scheduled task.
 #   - CRIT_BIN set to the full path of crit.exe (or on the system
 #     PATH, admin-writable only), and config.json on a shared path. Edit the two `variables:` lines
@@ -51,7 +50,7 @@
 #
 # Security: the worker runs as its OWN OS user (not the runner user). This job
 # runs whatever a branch's .gitlab-ci.yml says, as the runner user; it must not
-# be able to read the worker's browser profile (SSO cookies). The runner user is
+# be able to read the worker's settings (API key) or other jobs. The runner user is
 # only in the worker's queue group: it may write inbox/ and read results/.
 # Register the runner for this project only; see DEPLOY.md "Separate the worker from CI".
 #
@@ -66,7 +65,7 @@
 # CI_JOB_TOKEN cannot create MR notes or inline discussions.
 #
 # Several MRs can trigger this job at once. They enqueue and wait; the
-# worker serializes Edge and applies min_interval_seconds from config.
+# worker runs up to max_parallel_tabs at once and applies min_interval_seconds from config.
 
 workflow:
   rules:

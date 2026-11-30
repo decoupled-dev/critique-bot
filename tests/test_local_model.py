@@ -29,7 +29,6 @@ from critique_bot.local_model import (
     strip_thinking,
 )
 from critique_bot.model_api import open_provider
-from webchat_support import needs_webchat
 
 
 class _FakeServer:
@@ -145,7 +144,6 @@ class _FakeServer:
 def _config(url: str, *, api: str = "openai", model: str = "qwen2.5-coder:7b", **overrides: Any) -> BotConfig:
     values: dict[str, Any] = dict(
         url=url,
-        selectors=None,  # type: ignore[arg-type]
         model=model,
         backend="local",
         local=LocalConfig(api=api, num_ctx=overrides.pop("num_ctx", 0)),
@@ -170,9 +168,9 @@ class ConfigTests(unittest.TestCase):
         path.write_text(json.dumps(payload), encoding="utf-8")
         return load_config(path)
 
-    def test_local_backend_needs_no_selectors_and_defaults_to_llama_server(self) -> None:
+    def test_local_backend_defaults_to_llama_server(self) -> None:
         config = self._load({"backend": "local", "model": "gemma3:12b"})
-        self.assertTrue(config.is_local)
+        self.assertEqual(config.backend, "local")
         self.assertEqual(config.url, "http://127.0.0.1:8080")
         self.assertEqual(config.local.api, "openai")
         self.assertEqual(config.local.num_ctx, 0)
@@ -219,16 +217,6 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(ConfigError):
             self._load({"backend": "local", "local": "openai"})
 
-    @needs_webchat
-    def test_browser_config_is_unchanged(self) -> None:
-        from critique_bot.webchat.provider import BrowserProvider
-
-        config = self._load({"url": "https://chat.example/", "selectors": {"prompt_input": "t", "assistant_messages": ".a"}})
-        self.assertEqual(config.backend, "browser")
-        self.assertFalse(config.is_local)
-        self.assertEqual(config.local, LocalConfig())
-        self.assertIsInstance(open_provider(config), BrowserProvider)
-
     def test_loop_settings_shrink_the_chat_for_a_local_model(self) -> None:
         local = _config("http://127.0.0.1:8080")
         merged = _loop_settings(local, {"theme": "dark"})
@@ -238,10 +226,6 @@ class ConfigTests(unittest.TestCase):
         kept = _loop_settings(_config("http://127.0.0.1:8080", num_ctx=8192), {"compact_after_chars": 50_000})
         self.assertEqual(kept["compact_after_chars"], 50_000)
         self.assertEqual(kept["max_result_chars"], 4_096)
-        browser = BotConfig(url="https://chat.example", selectors=None, model="GPT")  # type: ignore[arg-type]
-        settings = {"a": 1}
-        self.assertIs(_loop_settings(browser, settings), settings)
-        self.assertEqual(_model_label(browser), "GPT")
         self.assertEqual(_model_label(local), "qwen2.5-coder:7b · local at 127.0.0.1:8080")
         self.assertEqual(server_label("http://localhost/v1"), "localhost")
 
@@ -262,7 +246,7 @@ class AdapterTests(unittest.TestCase):
         self.server.models = ["qwen2.5-coder:7b", "gemma3:4b"]
 
     def test_open_provider_picks_the_local_adapter(self) -> None:
-        provider = open_provider(_config(self.server.url), headed=True)
+        provider = open_provider(_config(self.server.url))
         self.assertIsInstance(provider, LocalModelProvider)
         self.assertTrue(provider.can_parallelize)
         with provider:

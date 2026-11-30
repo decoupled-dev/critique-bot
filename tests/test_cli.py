@@ -173,7 +173,6 @@ class ParserTests(unittest.TestCase):
                 "--file",
                 "a.py",
                 "b.py",
-                "--headed",
                 "--logs",
                 "--label",
                 "mr1",
@@ -184,7 +183,6 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(args.prompt, "hi")
         self.assertEqual(args.files, ["a.py"])
         self.assertEqual(args.paths, ["b.py"])
-        self.assertTrue(args.headed)
         self.assertTrue(args.logs)
         self.assertEqual(args.label, "mr1")
 
@@ -216,7 +214,7 @@ class BuildPromptTests(unittest.TestCase):
         self.assertIn("+hi", prompt)
 
     def test_review_injects_gitlab_mr_context(self) -> None:
-        from critique_bot.config import BotConfig, GitLabConfig, Selectors
+        from critique_bot.config import BotConfig, GitLabConfig
         from critique_bot.gitlab import MrContext
 
         patch_path = self.folder / "d.patch"
@@ -232,8 +230,7 @@ class BuildPromptTests(unittest.TestCase):
             prompt_template=str(template),
         )
         config = BotConfig(
-            url="https://example.invalid/chat",
-            selectors=Selectors(prompt_input="textarea", assistant_messages=".a"),
+            url="http://127.0.0.1:9",
             gitlab=GitLabConfig(base_url="https://gitlab.example.com"),
         )
         ctx = MrContext(
@@ -406,11 +403,8 @@ class MainDispatchTests(unittest.TestCase):
         self.config.write_text(
             json.dumps(
                 {
-                    "url": "https://example.invalid/chat",
-                    "selectors": {
-                        "prompt_input": "textarea",
-                        "assistant_messages": ".assistant",
-                    },
+                    "backend": "local",
+                    "url": "http://127.0.0.1:9",
                     "queue_dir": str(self.folder / "queue"),
                 }
             ),

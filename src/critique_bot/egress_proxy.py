@@ -82,7 +82,7 @@ class EgressProxy:
         self.restricted = restricted or _taint_restricted
         #: What tainted the session ("web_fetch", "device_log", ...): decides the forwarded ports.
         self.taint_kinds = taint_kinds or _taint_kinds
-        self.model_host = model_host or (lambda: egress.policy().chat_host)
+        self.model_host = model_host or (lambda: egress.policy().model_host)
         self.connect_ports = connect_ports
         #: Hosts the user allowed for this session.
         self.extra_hosts: set[str] = set()

@@ -281,9 +281,6 @@ def run_model(
     recommends something usable), 1 otherwise."""
     report: dict[str, Any] = {"url": config.url}
     out = (lambda _line: None) if as_json else say
-    if not config.is_local:
-        say("crit doctor model checks a model server (backend local); this config uses the web chat.")
-        return 1
     reach = model_api.probe_server(config.url, config.local.api_key)
     report["reachable"] = reach.reachable
     out(f"server     {config.url}: {reach.line}")

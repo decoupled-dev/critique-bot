@@ -55,7 +55,7 @@ _PROMISE_START_RE = re.compile(
 _FAIL_HEAD = re.compile(r"^(FAILED|BLOCKED)\b\s*[:\-—]?\s*(.*)$")
 
 
-#: Error text the chat page shows in place of a reply.
+#: Error text a backend sends in place of a reply.
 _PROVIDER_ERROR_RE = re.compile(
     r"(?i)(something went wrong|network error|there was an error generating|"
     r"an error occurred|error in (?:the )?message stream|you'?ve reached (?:our|the|your)|"
@@ -236,16 +236,16 @@ def _asks_for_change(task: str) -> bool:
 
 
 def _provider_error(reply: str) -> str | None:
-    """The chat page's own error text (or nothing) in place of a model reply."""
+    """The backend's own error text (or nothing) in place of a model reply."""
     text = (reply or "").strip()
     if not text:
-        return "the chat page returned an empty reply"
+        return "the model returned an empty reply"
     if len(text) > _PROVIDER_ERROR_MAX or _OPEN_RE.search(text):
         return None
     match = _PROVIDER_ERROR_RE.search(text)
     if match is None:
         return None
-    return f"the chat page said: {_one_line(text, 120)}"
+    return f"the backend said: {_one_line(text, 120)}"
 
 
 def _real_question(reply: str) -> str:

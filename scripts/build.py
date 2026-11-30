@@ -89,10 +89,6 @@ def _run_pyinstaller() -> Path:
             shipped = staged / "_internal" / "critique_bot" / source.relative_to(ROOT / "src" / "critique_bot")
             if not shipped.is_file():
                 raise SystemExit(f"{source.name} ({sub}) is missing from the bundle: {shipped}")
-    driver_name = "node.exe" if sys.platform == "win32" else "node"
-    driver = staged / "_internal" / "playwright" / "driver" / driver_name
-    if not driver.is_file():
-        raise SystemExit(f"Playwright driver missing from bundle: {driver}")
     return staged
 
 

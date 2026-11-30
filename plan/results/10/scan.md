@@ -4,6 +4,9 @@ Date: 2026-11-27. Branch `wip/s10-release` (from `471dd10`). Read-only: no histo
 rewritten. **No secret value is reproduced here**; snippets are redacted, and personal
 names and addresses are described, not quoted.
 
+**Update 2026-11-30:** decision 3 is settled: the web chat was removed (`plan/decisions.md`). The
+`webchat/` files named below no longer exist in the tree; G6 still applies to the history.
+
 ## What was scanned
 
 | Scope | How |

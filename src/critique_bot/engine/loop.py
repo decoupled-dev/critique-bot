@@ -17,7 +17,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from critique_bot import agent_build, agent_edit, agent_shell, code_index, config_prompts, egress, log, prompt_build, roles
+from critique_bot import agent_build, agent_edit, agent_shell, code_index, egress, log, prompt_build, roles
 from critique_bot import memory_recall
 from critique_bot import run_stats
 from critique_bot import session_log as session_log_mod
@@ -287,8 +287,6 @@ def run_agent_loop(
         if not pending and single_task and turns:
             break  # one task, and it ran: do not wait for another
         if not pending:
-            # Between tasks: ask about sites the chat page was blocked from (terminal sessions only).
-            config_prompts.offer_blocked_hosts()
             if not announced:
                 _ui("note", "Ready. Type a task, or exit.")
                 announced = True
@@ -307,7 +305,7 @@ def run_agent_loop(
             continue
         if task.lower() == "/new":
             if not chat.restart("you asked for one"):
-                _ui("note", "This chat page cannot open a new conversation; staying in this one.")
+                _ui("note", "This session cannot open a new conversation; staying in this one.")
             continue
         if task.lower().split(None, 1)[0] in {"/role", "/agent"}:
             # A reader without the slash-command layer: handle it here rather than send it as a task.
@@ -500,7 +498,7 @@ def _apply_role_change(chat: Any, reseed: Callable[[str], str] | None) -> str | 
         return changed
     # No new chat: the next message carries the new instructions in front of it.
     chat.prefix = _without_ready(chat.seed) if chat.seed else ""
-    _ui("note", "This chat page cannot open a new conversation; the new role goes in front of the next task.")
+    _ui("note", "This session cannot open a new conversation; the new role goes in front of the next task.")
     return changed
 
 

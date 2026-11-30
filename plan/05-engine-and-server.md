@@ -142,7 +142,7 @@ Done:
   native tools and extensions (`runtime`).
 - **History from the engine** (Stage 3's leftover): `_Chat.messages` is the conversation of a
   model API session, installed before every request; compaction, resume and new chats
-  replace it through the engine. The web chat's conversation stays on its page.
+  replace it through the engine.
 - **Server** (item 5): `crit serve` (stdlib `ThreadingHTTPServer` + SSE; decisions.md),
   127.0.0.1 and a random port in `~/.crit/server.json`, a per-start token in
   `~/.crit/server.token` (0600), 401 without it, `--listen` + `--insecure` for another
@@ -174,8 +174,9 @@ Left:
   read-only run with `AnswerContract`; it asks nothing, so it needs no request events). The
   queue worker still runs one-shot reviews; CI can use `crit serve` with
   `crit run --url ... --agent code-reviewer` meanwhile.
-- **Work item 4** (delete the text-reply loop) is not done, by decision: the web chat stays
-  as a removable module and speaks the text formats (decisions.md, 2026-11-27).
+- **Work item 4** (delete the text-reply loop): the web chat that needed it was removed on
+  2026-11-30. The text formats stay for local models whose profile uses `prompted` tool
+  mode; the loop can be narrowed to that case.
 - **Concurrency limits**: run counters and taint are per process; cancel waits for the model's
   reply; no per-server request queue sized to the model server's slots yet.
 - **Item 8** (eval: no regression, `plan/results/05/`) needs the model machines.

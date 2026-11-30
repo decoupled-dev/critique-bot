@@ -10,7 +10,6 @@ import unittest
 from pathlib import Path
 
 from critique_bot import privacy
-from webchat_support import HAVE_WEBCHAT, needs_webchat
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "critique_bot"
@@ -18,9 +17,6 @@ SRC = ROOT / "src" / "critique_bot"
 # Every package crit ships, each checked for reporting code at the pinned version.
 # A new dependency fails this test until someone reviews it and adds it here.
 REVIEWED_PACKAGES = {
-    "playwright",
-    "pyee",
-    "greenlet",
     "rich",
     "pygments",
     "markdown-it-py",
@@ -113,67 +109,6 @@ class OwnCodeTest(unittest.TestCase):
                         found.append(f"{path.name}: {root}")
         self.assertEqual(found, [])
 
-
-@needs_webchat
-class BrowserQuietTest(unittest.TestCase):
-    """The browser's own services (sync, Safe Browsing, sign-in, time, updates) stay quiet."""
-
-    def test_service_hosts_are_blocked_unless_on_the_chat_site(self) -> None:
-        from critique_bot import egress
-        from critique_bot.webchat import browser
-
-        saved = egress.policy()
-        self.addCleanup(setattr, egress, "_policy", saved)
-        egress.configure("open", "https://chat.company.example/")  # strict egress blocks everything; this is the open-mode list
-
-        args = browser.browser_quiet_args("https://chat.company.example/")
-        rules = next(a for a in args if a.startswith("--host-resolver-rules="))
-        self.assertIn("MAP accounts.google.com ~NOTFOUND", rules)
-        self.assertIn("MAP *.events.data.microsoft.com ~NOTFOUND", rules)
-        # A chat on Google's own site keeps google.com hosts resolvable.
-        gemini = browser.browser_quiet_args("https://gemini.google.com/app")
-        gemini_rules = next((a for a in gemini if a.startswith("--host-resolver-rules=")), "")
-        self.assertNotIn("accounts.google.com", gemini_rules)
-        self.assertIn("edge.microsoft.com", gemini_rules)
-
-    def test_disable_features_keeps_playwrights_list(self) -> None:
-        from critique_bot.webchat import browser
-
-        flag = next(a for a in browser.BROWSER_QUIET_ARGS if a.startswith("--disable-features="))
-        features = set(flag.split("=", 1)[1].split(","))
-        self.assertLessEqual(set(browser._PLAYWRIGHT_DISABLED_FEATURES), features)
-        try:
-            import playwright
-        except ImportError:
-            self.skipTest("playwright not installed")
-        bundle = Path(playwright.__file__).parent / "driver" / "package" / "lib" / "coreBundle.js"
-        if not bundle.is_file():
-            self.skipTest("Playwright driver bundle not found")
-        text = bundle.read_text(encoding="utf-8", errors="replace")
-        start = text.find("disabledFeatures = [")
-        if start < 0:
-            self.skipTest("Playwright's feature list moved")
-        block = text[start:text.find("]", start)]
-        current = set(re.findall(r'"([A-Za-z0-9]+)"', block))
-        self.assertLessEqual(current, features, "Playwright changed its --disable-features list; update browser.py")
-
-    def test_private_prefs_merge_into_the_profile(self) -> None:
-        import json
-        import tempfile
-
-        from critique_bot.webchat import browser
-
-        with tempfile.TemporaryDirectory() as tmp:
-            profile = Path(tmp)
-            (profile / "Default").mkdir()
-            (profile / "Default" / "Preferences").write_text(json.dumps({"keep": 1, "safebrowsing": {"enabled": True}}))
-            browser.apply_private_prefs(profile)
-            prefs = json.loads((profile / "Default" / "Preferences").read_text())
-            local = json.loads((profile / "Local State").read_text())
-        self.assertEqual(prefs["keep"], 1)
-        self.assertFalse(prefs["safebrowsing"]["enabled"])
-        self.assertFalse(prefs["signin"]["allowed"])
-        self.assertEqual(local["dns_over_https"]["mode"], "off")
 
 
 if __name__ == "__main__":

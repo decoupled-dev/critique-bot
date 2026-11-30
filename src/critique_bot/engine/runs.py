@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -59,14 +58,13 @@ def run_agent(
     *,
     max_rounds: int | None,
     output_dir: Path | None,
-    headed: bool,
     approve_mode: str | None = None,
     role: str | None = None,
     resume: str | None = None,
     session_log: Any = None,
     shared_process: bool = False,
 ) -> int:
-    """Open the Edge session, run the tool loop, and write the transcript.
+    """Open the model session, run the tool loop, and write the transcript.
 
     ``approve_mode`` is ``"ask"``, ``"edits"``, ``"auto"`` (``--yes``), or ``"plan"``
     (``--plan``); ``None`` reads ``"permissions"`` from ``.crit/settings.json``. ``role`` is the
@@ -116,9 +114,6 @@ def run_agent(
     notes = home.project_notes()
     check_command = resolve_check_command(settings, notes)
     memory = _memory_notes(home, settings)
-    if helpers and config.max_parallel_tabs < helpers + 1:
-        # Extra tabs are opened over the browser's remote debugging port, which this turns on.
-        config = dataclasses.replace(config, max_parallel_tabs=helpers + 1)
     _prewarm_shell_environment()
     shell = agent_shell.detect_shell(preference=_shell_preference(settings))
     available = _available_shells()
@@ -179,7 +174,6 @@ def run_agent(
             config,
             home,
             task,
-            headed=headed,
             loop_kwargs={
                 "workspace": home.root,
                 "index_path": home.index_path,
@@ -254,25 +248,24 @@ def _run_session(
     home: BotHome,
     task: str,
     *,
-    headed: bool,
     loop_kwargs: dict[str, Any],
     turns: list[dict[str, str]],
 ) -> int:
-    """One browser session. A Cloudflare block in headless mode retries once, headed."""
+    """One model session: the tool loop on a session of the provider ``config`` names."""
     from critique_bot.model_api import ModelError, open_provider
 
     kwargs = _loop_kwargs(loop_kwargs)
     try:
-        with open_provider(config, headed=headed) as provider:
+        with open_provider(config) as provider:
             with provider.session() as session:
                 if kwargs.get("helper_count") and getattr(provider, "can_parallelize", False):
                     kwargs["helper_factory"] = lambda: provider.session(isolated=True)
                 elif kwargs.get("helper_count"):
-                    # Without remote debugging the helpers take turns in one extra tab on this thread.
-                    log.info("helper chats run one at a time in a second tab (no remote debugging)")
+                    # A provider without parallel sessions: the helpers take turns in one extra session.
+                    log.info("helper chats run one at a time in a second session")
                     kwargs["helper_factory"] = lambda: provider.session()
                     kwargs["helper_inline"] = True
-                if config.is_local and "side_factory" in _loop_kwargs({"side_factory": None}):
+                if "side_factory" in _loop_kwargs({"side_factory": None}):
                     # One-off requests on the same model (the compaction summary): another session.
                     kwargs["side_factory"] = lambda: provider.session()
                 # The verified flow's reviewer (Stage 7): a fresh session, on the verifier model when set.
@@ -288,9 +281,6 @@ def _run_session(
                     model_api.save_failure(session, home.sessions_dir)
                     raise
     except ChatError as exc:
-        if not headed and "Cloudflare" in str(exc):
-            _ui("note", "The headless window was blocked. Opening a visible browser.")
-            return _run_session(config, home, task, headed=True, loop_kwargs=loop_kwargs, turns=turns)
         log.error(str(exc))
         ui.current().shutdown()
         log.notice(f"Problem: {exc}")

@@ -12,11 +12,8 @@ from critique_bot.config import load_config
 
 def _write_config(folder: Path, extra: dict | None = None) -> Path:
     payload = {
-        "url": "https://example.invalid/chat",
-        "selectors": {
-            "prompt_input": "textarea",
-            "assistant_messages": ".assistant",
-        },
+        "backend": "local",
+        "url": "http://127.0.0.1:8080",
     }
     if extra:
         payload.update(extra)
@@ -98,10 +95,37 @@ class BackendConfigTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_default_backend_is_browser(self) -> None:
-        path = _write_config(self.folder)
+    def test_no_backend_key_is_local_on_the_default_server(self) -> None:
+        from critique_bot.config import DEFAULT_LOCAL_URL
+
+        path = self.folder / "config.json"
+        path.write_text(json.dumps({"model": "qwen"}), encoding="utf-8")
         config = load_config(path)
-        self.assertEqual(config.backend, "browser")
+        self.assertEqual(config.backend, "local")
+        self.assertEqual(config.url, DEFAULT_LOCAL_URL)
+
+    def test_browser_backend_is_refused_with_the_way_out(self) -> None:
+        from critique_bot.config import ConfigError
+
+        for value in ("browser", "web", "playwright"):
+            with self.subTest(value):
+                path = _write_config(self.folder, {"backend": value, "url": "https://chat.example/"})
+                with self.assertRaises(ConfigError) as ctx:
+                    load_config(path)
+                self.assertIn("web chat backend", str(ctx.exception))
+                self.assertIn("crit configure", str(ctx.exception))
+
+    def test_old_browser_config_without_backend_is_refused(self) -> None:
+        from critique_bot.config import ConfigError
+
+        path = self.folder / "config.json"
+        path.write_text(json.dumps({
+            "url": "https://chat.example/",
+            "selectors": {"prompt_input": "textarea", "assistant_messages": ".a"},
+        }), encoding="utf-8")
+        with self.assertRaises(ConfigError) as ctx:
+            load_config(path)
+        self.assertIn("web chat backend", str(ctx.exception))
 
     def test_llama_server_backend_is_local(self) -> None:
         path = self.folder / "config.json"

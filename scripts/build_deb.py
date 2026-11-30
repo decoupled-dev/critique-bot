@@ -44,11 +44,10 @@ Depends: libc6 (>= {glibc})
 Replaces: critique-bot
 Conflicts: critique-bot
 Provides: critique-bot
-Recommends: microsoft-edge-stable | google-chrome-stable | chromium | chromium-browser
-Description: Code review and coding agent that drives an AI service's web page
- crit sends only the conversation to the url in config.json (strict egress by
- default), redacts secrets, personal data and configured company names, and keeps
- every browser and tool telemetry switch off.
+Description: Coding agent and code reviewer for models served on your own hardware
+ crit talks to an OpenAI-compatible model server (llama.cpp, vLLM, LM Studio) at the
+ url in config.json (strict egress by default), redacts secrets, personal data and
+ configured company names, and keeps every tool telemetry switch off.
 """
 
 _WRAPPER = """#!/bin/sh
