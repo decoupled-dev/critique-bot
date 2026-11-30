@@ -137,6 +137,7 @@ function applyTheme() {
   $("theme").title = `Theme: ${theme}`;
   for (const t of state.terms.values()) t.term.options.theme = termTheme();
 }
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
 function cycleTheme() {
   const order = ["system", "light", "dark"];
   const now = localStorage.getItem("crit-theme") || "system";
@@ -486,10 +487,27 @@ function insertMention(ref) {
 
 // ------------------------------------------------------------------ terminals
 
+function isDark() {
+  const theme = localStorage.getItem("crit-theme") || "system";
+  return theme === "dark" || (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+}
+
+// The terminal follows the page's theme. Light gets its own ANSI colours: the usual ones
+// (yellow, white, bright cyan) cannot be read on a light background.
 function termTheme() {
   const css = getComputedStyle(document.documentElement);
-  return { background: css.getPropertyValue("--term-bg").trim() || "#1d1c1a", foreground: css.getPropertyValue("--term-fg").trim() || "#e8e6e1",
-    cursor: css.getPropertyValue("--accent").trim() || "#e08a5f", selectionBackground: "rgba(224,138,95,.35)" };
+  const common = { background: css.getPropertyValue("--term-bg").trim(), foreground: css.getPropertyValue("--term-fg").trim(),
+    cursor: css.getPropertyValue("--accent").trim(), cursorAccent: css.getPropertyValue("--term-bg").trim() };
+  if (isDark()) {
+    return { ...common, selectionBackground: "rgba(224,138,95,.35)",
+      black: "#5c5a55", red: "#ef8478", green: "#8fd19e", yellow: "#e2c06a", blue: "#85b4ff", magenta: "#c79bf0", cyan: "#7fd3d6", white: "#d9d6cf",
+      brightBlack: "#7a776f", brightRed: "#ff9d92", brightGreen: "#a8e3b4", brightYellow: "#f2d48a", brightBlue: "#a3c7ff",
+      brightMagenta: "#dab8f7", brightCyan: "#9fe3e5", brightWhite: "#f5f3ee" };
+  }
+  return { ...common, selectionBackground: "rgba(194,96,58,.22)",
+    black: "#1f1e1b", red: "#b4382f", green: "#2f7d47", yellow: "#8a6100", blue: "#2459b3", magenta: "#8a3fb3", cyan: "#16727a", white: "#8b897f",
+    brightBlack: "#6f6d66", brightRed: "#c8473d", brightGreen: "#3a9156", brightYellow: "#9c6f00", brightBlue: "#2f6bd0",
+    brightMagenta: "#9d4fc7", brightCyan: "#1a858e", brightWhite: "#4a4843" };
 }
 
 async function loadTerminals() {

@@ -5,7 +5,7 @@
   --good: #2f7d47; --bad: #b4382f; --warn: #a06a00; --code-bg: #f6f4ef; --user-bg: #efece5; --hover: rgba(0,0,0,.045);
   --tok-keyword: #8a3fb3; --tok-string: #2f7d47; --tok-number: #b25a00; --tok-comment: #8b897f;
   --tok-fn: #2459b3; --tok-type: #a1531f; --tok-meta: #7a6a00;
-  --term-bg: #1d1c1a; --term-fg: #e8e6e1;
+  --term-bg: #fbfaf7; --term-fg: #1f1e1b;
   --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: ui-monospace, "JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace;
   --radius: 10px;
@@ -16,7 +16,7 @@
   --line: #34322e; --line-strong: #46433d; --accent: #e08a5f; --accent-soft: rgba(224, 138, 95, .15);
   --good: #72c48a; --bad: #ef8478; --warn: #e2b55a; --code-bg: #211f1d; --user-bg: #2c2a26; --hover: rgba(255,255,255,.05);
   --tok-keyword: #c79bf0; --tok-string: #8fd19e; --tok-number: #f2a65a; --tok-comment: #8e8b82;
-  --tok-fn: #85b4ff; --tok-type: #f0b27a; --tok-meta: #e3d27a; --term-bg: #151413;
+  --tok-fn: #85b4ff; --tok-type: #f0b27a; --tok-meta: #e3d27a; --term-bg: #151413; --term-fg: #e8e6e1;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -24,7 +24,7 @@
     --line: #34322e; --line-strong: #46433d; --accent: #e08a5f; --accent-soft: rgba(224, 138, 95, .15);
     --good: #72c48a; --bad: #ef8478; --warn: #e2b55a; --code-bg: #211f1d; --user-bg: #2c2a26; --hover: rgba(255,255,255,.05);
     --tok-keyword: #c79bf0; --tok-string: #8fd19e; --tok-number: #f2a65a; --tok-comment: #8e8b82;
-    --tok-fn: #85b4ff; --tok-type: #f0b27a; --tok-meta: #e3d27a; --term-bg: #151413;
+    --tok-fn: #85b4ff; --tok-type: #f0b27a; --tok-meta: #e3d27a; --term-bg: #151413; --term-fg: #e8e6e1;
   }
 }
 * { box-sizing: border-box; }
@@ -138,7 +138,7 @@ kbd { font: 11.5px var(--mono); border: 1px solid var(--line-strong); border-bot
 .term-tabs .ttab.on { background: var(--card); color: var(--text); }
 .term-tabs .ttab.dead { text-decoration: line-through; }
 .term-tabs .x { border: 0; background: none; padding: 0 2px; color: var(--muted); }
-.terminal-panel { height: var(--term-h); display: flex; flex-direction: column; min-height: 80px; background: var(--term-bg); }
+.terminal-panel { height: var(--term-h); display: flex; flex-direction: column; min-height: 80px; background: var(--term-bg); border-top: 1px solid var(--line); }
 .term-body { flex: 1; min-height: 0; position: relative; }
 .term-body .term { position: absolute; inset: 4px 4px 0 8px; }
 
