@@ -37,6 +37,7 @@ nav:
   - Getting started:
       - Install: install.md
       - Local models and profiles: local-models.md
+      - crit-gpu on a GPU PC (Docker): gpu-pc.md
       - Settings (config.json): config.json.md
       - Shared config file (rollouts): config-file.md
   - Using crit:
