@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import http.server
 import socket
+import sys
 import threading
 import unittest
 from unittest import mock
@@ -189,6 +190,8 @@ class LiveProxyTests(unittest.TestCase):
         self.assertEqual((denied[-1]["host"], denied[-1]["port"]), ("evil.example.org", 443))
         self.assertEqual([item.host for item in self.proxy.denied_since(0)], ["evil.example.org"])
 
+    @unittest.skipIf(sys.platform == "win32", "POSIX only: the unix socket feeds the Linux sandbox bridge; "
+                     "crit does not open it on Windows (EgressProxy.start skips it there)")
     def test_the_unix_socket_serves_the_same_proxy(self) -> None:
         reply = self.ask(b"GET http://evil.example.org/ HTTP/1.1\r\nHost: evil.example.org\r\n\r\n", unix=True)
         self.assertTrue(reply.startswith(b"HTTP/1.1 403"), reply)

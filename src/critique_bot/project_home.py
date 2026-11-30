@@ -229,7 +229,8 @@ def find_bot_home(start: Path) -> BotHome | None:
 
     A folder above ``start`` counts only when its ``.crit`` (and settings file) belong to this
     user and others cannot write to it: a ``/tmp/.crit`` that another local user made is
-    skipped. Inside the home folder the walk stops at the home folder.
+    skipped. On Windows, where crit cannot check the owner, a folder above ``start`` counts
+    only inside the user's profile. Inside the home folder the walk stops at the home folder.
     """
     current = Path(start).resolve()
     if current.is_file():
@@ -242,7 +243,11 @@ def find_bot_home(start: Path) -> BotHome | None:
             settings_path = project_dir(candidate) / SETTINGS_NAME
         if settings_path.is_file():
             if candidate != current and not (_own_folder(settings_path.parent) and _own_file(settings_path)):
-                log.warn(f"ignoring {settings_path}: it belongs to another user or others can change it")
+                if os.name == "nt":
+                    log.warn(f"ignoring {settings_path}: it is above {current} and outside your user folder, and "
+                             f"crit cannot check who owns it on Windows (if it is yours, start crit in {candidate})")
+                else:
+                    log.warn(f"ignoring {settings_path}: it belongs to another user or others can change it")
                 continue
             return _load(candidate, settings_path)
     return None
@@ -262,12 +267,26 @@ def _walk_up(current: Path) -> list[Path]:
 
 def _owner_ok(path: Path) -> bool:
     getuid = getattr(os, "getuid", None)
-    if getuid is None:  # Windows: no POSIX owner to compare
-        return True
+    if getuid is None:
+        # Windows: no POSIX owner to compare, so fail closed: only a folder in the user's own
+        # profile (or crit's own folder) counts, never one in C:\ or on a shared drive.
+        return _in_users_folders(path)
     try:
         return path.stat().st_uid == getuid()
     except OSError:
         return False
+
+
+def _in_users_folders(path: Path) -> bool:
+    """``path`` is in the user's home folder or in crit's own folder (``CRIT_HOME``)."""
+    from critique_bot.config import crit_home
+
+    try:
+        real = Path(os.path.realpath(path))
+        roots = [Path(os.path.realpath(os.path.expanduser("~"))), Path(os.path.realpath(crit_home()))]
+    except (OSError, ValueError):
+        return False
+    return any(real == root or root in real.parents for root in roots)
 
 
 def _not_shared(path: Path) -> bool:

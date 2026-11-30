@@ -382,7 +382,9 @@ def _end(workspace: Path, index_path: Path | None, task: str, code: str, changed
 def _inside(rel: str) -> bool:
     """Cards only for project files: not outside paths, not crit's own folder."""
     path = Path(rel)
-    return bool(rel) and not path.is_absolute() and ".." not in path.parts and path.parts[:1] != (".crit",)
+    # Rooted or with a drive is outside too: on Windows "/etc/hosts" and "C:x" are not absolute.
+    rooted = path.is_absolute() or bool(path.root) or bool(path.drive)
+    return bool(rel) and not rooted and ".." not in path.parts and path.parts[:1] != (".crit",)
 
 
 def _module_cards(store: Any, workspace: Path, conn: Any, touched: list[str], builder: Any, started: float) -> None:

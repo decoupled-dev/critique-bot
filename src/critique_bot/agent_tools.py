@@ -2046,8 +2046,10 @@ def _guard_target(ctx: ToolContext, path: Path, raw: str) -> str:
         return f"path is a directory: {raw}"
     if inside(ctx.workspace, path) and ".git" in Path(rel(ctx.workspace, path)).parts:
         return f"refusing to change files inside .git: {raw}"
+    # On Windows, both spellings of the target: the real path also catches a short (8.3) name.
+    targets = {Path(path), Path(os.path.realpath(path))} if _CASE_FOLD else {Path(path)}
     for protected in _protected_paths(ctx):
-        if path == protected or inside(protected, path):
+        if any(target == protected or inside(protected, target) for target in targets):
             return (
                 f"refusing to change {raw}: it holds crit's own settings (permissions, url, allowed hosts). "
                 "Ask the user to change it"
@@ -2095,7 +2097,17 @@ def _protected_paths(ctx: ToolContext) -> list[Path]:
         if isinstance(raw, str) and raw.strip():
             config = Path(raw)
             out.append((config if config.is_absolute() else ctx.workspace / config).resolve())
-    return out
+    if not _CASE_FOLD:
+        return out
+    # On Windows, each one's real path too: CRIT_HOME given with an 8.3 short name (C:\Users\RUNNER~1,
+    # as %TEMP% often is) names the same files as the resolved (long-name) target paths.
+    real = []
+    for item in out:
+        try:
+            real.append(Path(os.path.realpath(item)))
+        except (OSError, ValueError):
+            continue
+    return out + [item for item in real if item not in out]
 
 
 def _guard_refusal(ctx: ToolContext, name: str, before: str | None, after: str) -> tuple[str, str]:

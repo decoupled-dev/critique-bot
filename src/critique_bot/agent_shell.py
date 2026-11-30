@@ -38,6 +38,7 @@ import ntpath
 import os
 import re
 import shutil
+import shlex
 import signal
 import subprocess
 import sys
@@ -621,6 +622,20 @@ _BASH_RULES: tuple[tuple[re.Pattern[str], str, str, bool], ...] = (
     (re.compile(_CMD_POS + r"cat\s*>"), "cat > file is bash", "write_files, or Set-Content", True),
     (re.compile(r"(?<![\w$])/dev/null\b"), "/dev/null is bash", "$null or | Out-Null", True),
 )
+
+
+def split_command(text: str) -> list[str]:
+    """The words of a command line written in a setting (a linter, ``--crit``), for ``subprocess``.
+
+    POSIX: :func:`shlex.split`. Windows: a backslash is a path separator, not an escape
+    (``shlex.split`` would turn ``C:\\Python\\python.exe`` into ``C:Pythonpython.exe``), so the
+    words are split without escapes and one pair of quotes around a word is dropped.
+    Raises ``ValueError`` on an unclosed quote, like :func:`shlex.split`.
+    """
+    if sys.platform != "win32":
+        return shlex.split(text)
+    words = shlex.split(text, posix=False)
+    return [word[1:-1] if len(word) >= 2 and word[0] == word[-1] and word[0] in "\"'" else word for word in words]
 
 
 @functools.lru_cache(maxsize=None)

@@ -256,6 +256,8 @@ class LinuxArgsTests(unittest.TestCase):
         (self.base / "ws").mkdir()
         (self.base / "ws" / ".env").write_text("x", encoding="utf-8")
 
+    @unittest.skipIf(sys.platform == "win32", "POSIX only: bubblewrap arguments are Linux paths; on Windows the "
+                     "policy holds C:\\ paths and crit runs no OS sandbox (windows.probe reports it)")
     def test_order_root_ro_then_tmp_then_binds_then_masks(self) -> None:
         policy = sandbox.build_policy(sandbox.Settings(), self.base / "ws", home=self.base / "home", make_caches=False)
         args = linux.bwrap_args(policy, cwd=self.base / "ws")
@@ -316,6 +318,8 @@ class LinuxArgsTests(unittest.TestCase):
 
 
 class MacProfileTests(unittest.TestCase):
+    @unittest.skipIf(sys.platform == "win32", "POSIX only: the macOS profile is built from Path objects, which "
+                     "print as \\Users\\me on Windows; it is only ever built on macOS")
     def test_profile_denies_by_default_and_allows_the_workspace(self) -> None:
         policy = sandbox.Policy(
             mode="workspace-write", workspace=Path("/Users/me/proj"), home=Path("/Users/me"),

@@ -664,7 +664,7 @@ def _alive(pid: Any) -> bool:
     if not isinstance(pid, int) or pid <= 0:
         return False
     if os.name == "nt":
-        return True  # no cheap check; the status stays "running"
+        return _alive_windows(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -672,6 +672,37 @@ def _alive(pid: Any) -> bool:
     except OSError:
         return True
     return True
+
+
+def _alive_windows(pid: int) -> bool:
+    """Windows: the process exists and has not exited (os.kill(pid, 0) would terminate it there).
+
+    Any answer other than "no such process" counts as alive, so a session is never listed as
+    killed while it may still run.
+    """
+    try:
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.OpenProcess.argtypes = (ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32)
+        kernel32.GetExitCodeProcess.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32))
+        kernel32.CloseHandle.argtypes = (ctypes.c_void_p,)
+        query_limited_information, invalid_parameter, still_active = 0x1000, 87, 259
+        if pid > 0xFFFFFFFF:
+            return False
+        handle = kernel32.OpenProcess(query_limited_information, 0, pid)
+        if not handle:
+            return ctypes.get_last_error() != invalid_parameter  # 87: no process has this id
+        try:
+            code = ctypes.c_uint32()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True
+            return code.value == still_active
+        finally:
+            kernel32.CloseHandle(handle)
+    except (AttributeError, OSError, ValueError):
+        return True
 
 
 def list_sessions(sessions_dir: Path) -> list[SessionInfo]:

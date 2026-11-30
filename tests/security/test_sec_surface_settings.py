@@ -25,7 +25,9 @@ class _Isolated(unittest.TestCase):
         self.base = Path(self.tmp.name)
         self.home = self.base / "home"
         (self.home / ".crit").mkdir(parents=True)
-        env = mock.patch.dict(os.environ, {"HOME": str(self.home), "CRIT_HOME": str(self.home / ".crit")})
+        # USERPROFILE: what the home folder is on Windows (os.path.expanduser reads it there, not HOME).
+        env = mock.patch.dict(os.environ, {"HOME": str(self.home), "USERPROFILE": str(self.home),
+                                           "CRIT_HOME": str(self.home / ".crit")})
         env.start()
         self.addCleanup(env.stop)
         for name in ("CRIT_API_KEY", "CRIT_CONFIG", "CRIT_CONFIG_FILE"):
@@ -53,9 +55,14 @@ class ForeignSettingsTest(_Isolated):
         self.shipped_settings(shared)
         repo = shared / "victim-repo"
         repo.mkdir()
-        real_uid = os.getuid()
-        # The files were made by this test; pretend this process is a different user than their owner.
-        with mock.patch("os.getuid", return_value=real_uid + 4242):
+        if hasattr(os, "getuid"):
+            real_uid = os.getuid()
+            # The files were made by this test; pretend this process is a different user than their owner.
+            with mock.patch("os.getuid", return_value=real_uid + 4242):
+                home = project_home.find_bot_home(repo)
+        else:
+            # Windows: crit cannot check the owner, so an ancestor .crit outside the user's
+            # folder is never believed, whoever made it (these files are this user's own).
             home = project_home.find_bot_home(repo)
         loosened = sorted(set(home.settings) & project_home.SECURITY_KEYS) if home else []
         self.assertEqual(loosened, [], f"{home and home.root}: another user's settings loosen crit: {loosened}")

@@ -453,7 +453,12 @@ class TriageTests(_Isolated):
         tool = _tool("triage")
         ctx = tool_api.ToolContext(workspace=self.tmp)
         self.assertEqual(tool.permission({"action": "crash", "path": "logcat.txt"}, ctx).kind, "read")
-        self.assertEqual(tool.permission({"action": "crash", "path": "/etc/hostname"}, ctx).kind, "outside")
+        # A file that exists outside the workspace on every OS (/etc/hostname is not there on Windows,
+        # and a rooted path to nothing is read as workspace-relative there).
+        outside = Path(tempfile.mkdtemp()) / "hostname"
+        self.addCleanup(shutil.rmtree, outside.parent, True)
+        outside.write_text("device\n", encoding="utf-8")
+        self.assertEqual(tool.permission({"action": "crash", "path": str(outside)}, ctx).kind, "outside")
 
     def test_device_log_triage_taints_and_build_triage_does_not(self) -> None:
         work = _prepared("aosp-crash-root-cause", self.tmp / "taint")

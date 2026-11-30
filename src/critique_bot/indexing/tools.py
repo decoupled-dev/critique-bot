@@ -9,6 +9,7 @@ descriptions, JSON Schema) are in :mod:`critique_bot.tool_api`.
 
 from __future__ import annotations
 
+import os
 import re
 import sqlite3
 import time
@@ -82,9 +83,10 @@ def _rel(ctx: Any, raw: str) -> str:
     raw = re.sub(r"(?::\d+(?:-\d+)?|#L\d+(?:-L?\d+)?)$", "", raw)
     workspace = Path(ctx.workspace)
     path = Path(raw)
-    if path.is_absolute():
+    # Rooted counts as absolute: on Windows "/etc/passwd" (no drive) is C:\etc\passwd, not a workspace path.
+    if path.is_absolute() or path.root or path.drive:
         try:
-            return path.resolve().relative_to(workspace.resolve()).as_posix()
+            return Path(os.path.abspath(path)).resolve().relative_to(workspace.resolve()).as_posix()
         except (OSError, ValueError):
             raise ToolError(f"{raw} is outside the workspace")
     cleaned = PurePosixPath(raw.replace("\\", "/")).as_posix()
