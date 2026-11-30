@@ -7,81 +7,171 @@
 <link rel="stylesheet" href="/ui.css">
 </head>
 <body>
-<header class="top">
-  <span class="brand">crit</span>
-  <span id="model" class="muted"></span>
-  <span id="conn" class="pill">connecting…</span>
-</header>
-
 <div id="login" class="login" hidden>
-  <h1>Sign in to crit host</h1>
-  <p>Open the address <code>crit host</code> printed (it ends in <code>#token=…</code>), or paste the token here.
-     In the container: <code>docker logs crit</code> shows it.</p>
-  <form id="login-form">
-    <input id="login-token" type="password" autocomplete="off" placeholder="token" aria-label="token">
-    <button type="submit">Open</button>
-  </form>
-  <p id="login-error" class="error" role="alert"></p>
+  <div class="login-card">
+    <div class="brand-big">crit</div>
+    <p>Open the address <code>crit host</code> printed (it ends in <code>#token=…</code>), or paste the token.
+       In the container: <code>docker logs crit | grep open:</code></p>
+    <form id="login-form">
+      <input id="login-token" type="password" autocomplete="off" placeholder="token" aria-label="token">
+      <button type="submit" class="primary">Open</button>
+    </form>
+    <p id="login-error" class="error" role="alert"></p>
+  </div>
 </div>
 
-<main id="app" class="layout" hidden>
-  <nav class="side">
-    <section>
-      <h2>Projects</h2>
-      <ul id="projects" class="list"></ul>
-      <form id="new-project" class="inline">
-        <input id="project-name" placeholder="new-project" pattern="[a-z0-9][a-z0-9._-]{0,63}" required
-               aria-label="new project name">
-        <button type="submit">Add</button>
-      </form>
-    </section>
-    <section id="agents-section" hidden>
-      <h2>Agents <span id="project-title" class="muted"></span></h2>
-      <ul id="agents" class="list"></ul>
-      <details id="new-agent-box" open>
-        <summary>New agent</summary>
-        <form id="new-agent" class="stack">
-          <label>Name <input id="agent-title" placeholder="what this agent is for" required></label>
-          <label>Role <select id="agent-role"><option value="">(the project's)</option></select></label>
-          <label>Permissions
-            <select id="agent-mode">
-              <option value="ask">ask: approve edits and commands</option>
-              <option value="edits">edits: edits run, commands ask</option>
-              <option value="auto">auto: everything runs</option>
-              <option value="plan">plan: plan first, then approve</option>
-            </select>
-          </label>
-          <label>First task <textarea id="agent-task" rows="3" placeholder="optional"></textarea></label>
-          <button type="submit">Create agent</button>
-        </form>
-      </details>
-    </section>
-  </nav>
-
-  <section class="chat">
-    <div id="empty" class="empty">Pick or create a project, then an agent.</div>
-    <div id="chat" hidden>
-      <div class="chat-head">
-        <strong id="agent-name"></strong>
-        <span id="agent-state" class="pill"></span>
-        <span class="spacer"></span>
-        <label class="muted">mode
-          <select id="mode">
-            <option>ask</option><option>edits</option><option>auto</option><option>plan</option>
-          </select>
-        </label>
-        <button id="undo" type="button" title="restore the files the last task changed">Undo</button>
-        <button id="stop" type="button" title="stop the running task">Stop</button>
-      </div>
-      <ol id="log" class="log" aria-live="polite"></ol>
-      <div id="requests"></div>
-      <form id="composer" class="composer">
-        <textarea id="message" rows="3" placeholder="Message the agent (Enter sends, Shift+Enter is a new line)"></textarea>
-        <button type="submit">Send</button>
-      </form>
+<div id="app" class="app" hidden>
+  <!-- left: projects and agents -->
+  <aside class="side" id="side">
+    <div class="side-head">
+      <span class="brand">crit</span>
+      <button type="button" class="icon" id="theme" title="Theme (light, dark, system)" aria-label="theme">◐</button>
     </div>
-  </section>
-</main>
+    <label class="field-label" for="project">Project</label>
+    <div class="row">
+      <select id="project" aria-label="project"></select>
+      <button type="button" class="icon" id="add-project" title="New project" aria-label="new project">＋</button>
+    </div>
+    <div class="side-agents-head">
+      <span class="field-label">Agents</span>
+      <button type="button" class="small primary" id="new-agent">New agent</button>
+    </div>
+    <input id="agent-filter" type="search" placeholder="Search agents" aria-label="search agents">
+    <ul id="agents" class="agents"></ul>
+    <div class="side-foot muted">
+      <button type="button" class="link" id="help">Shortcuts <kbd>?</kbd></button>
+    </div>
+  </aside>
+
+  <!-- middle: the conversation -->
+  <main class="main">
+    <header class="chat-head" id="chat-head" hidden>
+      <div class="title">
+        <span id="agent-name" class="agent-name"></span>
+        <span id="agent-role" class="muted"></span>
+      </div>
+      <div class="modes" role="radiogroup" aria-label="permission mode" id="modes">
+        <button type="button" data-mode="ask" title="Approve edits and commands">ask</button>
+        <button type="button" data-mode="edits" title="Edits run; commands ask">edits</button>
+        <button type="button" data-mode="auto" title="Everything runs">auto</button>
+        <button type="button" data-mode="plan" title="Plan first, then approve">plan</button>
+      </div>
+      <div class="head-actions">
+        <button type="button" class="small" id="undo" title="Restore the files the last task changed">Undo</button>
+        <button type="button" class="small" id="fork" title="Copy this agent's conversation into a new agent">Fork</button>
+        <button type="button" class="icon" id="toggle-panel" title="Side panel (Ctrl+B)" aria-label="side panel">▤</button>
+      </div>
+    </header>
+
+    <div id="empty" class="empty">
+      <div class="brand-big">crit</div>
+      <p>Pick a project and an agent, or start a new one.</p>
+      <button type="button" class="primary" id="empty-new">New agent</button>
+    </div>
+
+    <div id="conversation" class="conversation" hidden>
+      <ol id="log" class="log" aria-live="polite"></ol>
+    </div>
+
+    <div id="status" class="status-line" hidden>
+      <span class="spinner" aria-hidden="true">✻</span>
+      <span id="status-text">Working…</span>
+      <span id="status-meta" class="muted"></span>
+    </div>
+    <div id="requests" class="requests"></div>
+
+    <form id="composer" class="composer" hidden>
+      <div id="suggest" class="suggest" hidden role="listbox"></div>
+      <div id="queued" class="queued" hidden></div>
+      <textarea id="message" rows="1" placeholder="Message the agent  ·  / for commands  ·  @ to mention a file"
+                aria-label="message"></textarea>
+      <div class="composer-foot">
+        <span class="muted hint" id="composer-hint">Enter to send · Shift+Enter new line · Esc to stop · Shift+Tab mode</span>
+        <button type="submit" class="primary" id="send">Send</button>
+      </div>
+    </form>
+
+    <footer class="statusbar" id="statusbar">
+      <span id="conn" class="conn">connecting…</span>
+      <span id="sb-model" class="muted"></span>
+      <span class="meter" id="meter" title="context used" hidden><span id="meter-fill"></span></span>
+      <span id="sb-context" class="muted"></span>
+      <span id="sb-tokens" class="muted"></span>
+    </footer>
+  </main>
+
+  <!-- right: todos, files, changes -->
+  <aside class="panel" id="panel" hidden>
+    <nav class="tabs" role="tablist">
+      <button type="button" role="tab" data-tab="todos" class="on">Todos</button>
+      <button type="button" role="tab" data-tab="files">Files</button>
+      <button type="button" role="tab" data-tab="changes">Changes</button>
+    </nav>
+    <section id="tab-todos" class="tab"></section>
+    <section id="tab-files" class="tab" hidden>
+      <div id="crumbs" class="crumbs"></div>
+      <ul id="tree" class="tree"></ul>
+      <div id="viewer" class="viewer" hidden></div>
+    </section>
+    <section id="tab-changes" class="tab" hidden></section>
+  </aside>
+</div>
+
+<dialog id="agent-dialog">
+  <form method="dialog" id="agent-form" class="dialog-form">
+    <h2>New agent</h2>
+    <label>Name <input id="agent-title" placeholder="what this agent is for" required></label>
+    <label>Role <select id="agent-role-select"></select></label>
+    <label>Permissions
+      <select id="agent-mode">
+        <option value="ask">ask: approve edits and commands</option>
+        <option value="edits">edits: edits run, commands ask</option>
+        <option value="auto">auto: everything runs</option>
+        <option value="plan">plan: plan first, then approve</option>
+      </select>
+    </label>
+    <label>First task <textarea id="agent-task" rows="4" placeholder="optional: what should it do?"></textarea></label>
+    <div class="dialog-actions">
+      <button type="button" value="cancel" id="agent-cancel">Cancel</button>
+      <button type="submit" class="primary" value="ok">Create</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="project-dialog">
+  <form method="dialog" id="project-form" class="dialog-form">
+    <h2>New project</h2>
+    <label>Name <input id="project-name" placeholder="my-app" pattern="[a-z0-9][a-z0-9._-]{0,63}" required></label>
+    <p class="muted">Lowercase letters, digits, <code>.</code> <code>_</code> <code>-</code>. It becomes the folder
+      <code>/work/projects/&lt;name&gt;</code>; copy code in with <code>docker cp</code>.</p>
+    <div class="dialog-actions">
+      <button type="button" id="project-cancel">Cancel</button>
+      <button type="submit" class="primary">Create</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="help-dialog">
+  <div class="dialog-form">
+    <h2>Shortcuts</h2>
+    <table class="keys">
+      <tr><td><kbd>Enter</kbd></td><td>send (queued while the agent works)</td></tr>
+      <tr><td><kbd>Shift</kbd>+<kbd>Enter</kbd></td><td>new line</td></tr>
+      <tr><td><kbd>Esc</kbd></td><td>stop the running task</td></tr>
+      <tr><td><kbd>Shift</kbd>+<kbd>Tab</kbd></td><td>next permission mode</td></tr>
+      <tr><td><kbd>↑</kbd> / <kbd>↓</kbd></td><td>earlier messages (in an empty box)</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>O</kbd></td><td>show or hide tool details</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>B</kbd></td><td>side panel</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd></td><td>new agent</td></tr>
+      <tr><td><kbd>Y</kbd> <kbd>A</kbd> <kbd>N</kbd></td><td>answer an approval: yes, always, no</td></tr>
+      <tr><td><kbd>/</kbd></td><td>commands: /mode, /plan, /auto, /undo, /stop, /fork, /clear, /files, /changes, /help</td></tr>
+      <tr><td><kbd>@</kbd></td><td>mention a project file</td></tr>
+    </table>
+    <div class="dialog-actions"><button type="button" class="primary" id="help-close">Close</button></div>
+  </div>
+</dialog>
+
+<script src="/md.js"></script>
 <script src="/ui.js"></script>
 </body>
 </html>

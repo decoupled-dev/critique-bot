@@ -116,5 +116,63 @@ class ProjectsTest(HostCase):
         self.assertEqual(self.call("GET", f"/v1/projects/two/sessions/{info['id']}")[0], 404)
 
 
+class ProjectViewTest(HostCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self._project("demo")
+        root = self.projects / "demo"
+        (root / "src").mkdir()
+        (root / "src" / "main.py").write_text("print('hi')\n", encoding="utf-8")
+        (root / "README.md").write_text("# demo\n", encoding="utf-8")
+        (root / "blob.bin").write_bytes(b"\x00\x01\x02")
+
+    def test_listing_hides_crit_and_puts_folders_first(self) -> None:
+        status, body = self.call("GET", "/v1/projects/demo/files?path=")
+        self.assertEqual(status, 200)
+        self.assertEqual([e["name"] for e in body["entries"]], ["src", "blob.bin", "README.md"])
+        self.assertEqual(self.call("GET", "/v1/projects/demo/files?path=src")[1]["entries"][0]["name"], "main.py")
+
+    def test_a_file_reads_as_text_and_a_binary_is_flagged(self) -> None:
+        status, body = self.call("GET", "/v1/projects/demo/file?path=src/main.py")
+        self.assertEqual((status, body["text"], body["binary"]), (200, "print('hi')\n", False))
+        self.assertTrue(self.call("GET", "/v1/projects/demo/file?path=blob.bin")[1]["binary"])
+        self.assertEqual(self.call("GET", "/v1/projects/demo/file?path=nope.txt")[0], 404)
+
+    def test_paths_cannot_leave_the_project(self) -> None:
+        (self.projects / "secret.txt").write_text("x", encoding="utf-8")
+        for path in ("../secret.txt", "src/../../secret.txt", "/../secret.txt"):
+            self.assertEqual(self.call("GET", f"/v1/projects/demo/file?path={path}")[0], 400, path)
+        os.symlink(self.projects / "secret.txt", self.projects / "demo" / "link.txt")
+        self.assertEqual(self.call("GET", "/v1/projects/demo/file?path=link.txt")[0], 400)
+
+    def test_search_finds_files_by_path(self) -> None:
+        status, body = self.call("GET", "/v1/projects/demo/files/search?q=main")
+        self.assertEqual((status, body["files"]), (200, ["src/main.py"]))
+
+    def test_git_status_and_diff(self) -> None:
+        import shutil
+        import subprocess
+
+        if shutil.which("git") is None:
+            self.skipTest("git is not installed")
+        root = self.projects / "demo"
+        self.assertEqual(self.call("GET", "/v1/projects/demo/git")[1], {"repo": False})
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+        for args in (["init", "-q"], ["add", "src/main.py"], ["commit", "-q", "-m", "one"]):
+            subprocess.run(["git", "-C", str(root), *args], check=True, env=env)
+        (root / "src" / "main.py").write_text("print('bye')\n", encoding="utf-8")
+        status, body = self.call("GET", "/v1/projects/demo/git")
+        self.assertTrue(body["repo"])
+        self.assertIn({"code": " M", "path": "src/main.py"}, body["status"])
+        self.assertIn("+print('bye')", body["diff"])
+
+    def test_page_assets_are_served_and_others_are_not(self) -> None:
+        for name in ("/ui.js", "/ui.css", "/md.js"):
+            self.assertEqual(self.call("GET", name, token=None)[0], 200, name)
+        self.assertEqual(self.call("GET", "/../host.py", token=None)[0], 401)
+        self.assertEqual(self.call("GET", "/nope.js", token=None)[0], 401)
+
+
 if __name__ == "__main__":
     unittest.main()

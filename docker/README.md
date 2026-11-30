@@ -113,12 +113,19 @@ nothing else is opened:
   on top of that, which also keeps the agents' commands offline.
 - **In**: only the page's port, and only on the GPU PC's `127.0.0.1`. The API needs the token.
   The page itself holds no secret.
-- **The host**: the container can still reach services the GPU PC itself serves on the bridge
-  address `172.30.99.1`. To close that too, allow only the adb relay:
+- **Two gaps, closed by `docker/lockdown.sh`**: Docker still forwards packets from the bridge, so
+  one-way packets could leave with a private source address (no connection forms, but a few
+  bytes could reach a LAN host); and the GPU PC's own services (anything listening on
+  `0.0.0.0`) are reachable on the bridge address `172.30.99.1`. Run once after creating the
+  network, and again after each reboot (or from a systemd unit after `docker.service`):
   ```bash
-  sudo iptables -I INPUT -i crit-isolated -j DROP
-  sudo iptables -I INPUT -i crit-isolated -p tcp --dport 5037 -j ACCEPT   # only with adb
+  sudo docker/lockdown.sh          # nothing leaves the bridge; the host's services are closed to it
+  sudo docker/lockdown.sh --adb    # the same, but the adb relay port 5037 stays open
+  sudo docker/lockdown.sh --status # show the rules; --remove takes them out
   ```
+- **Not a VM**: the container shares the GPU PC's kernel. The settings above (no capabilities,
+  no new privileges, a normal user) make an escape hard, not impossible; for VM-level
+  isolation run the whole thing inside a VM.
 - **Inside**: the container is the sandbox. crit's own bubblewrap sandbox cannot make namespaces
   inside a Docker container, so the image sets `"sandbox": "full"`. Agents in `ask` mode still ask
   before edits and commands; `auto` runs them. All of it stays inside the container.

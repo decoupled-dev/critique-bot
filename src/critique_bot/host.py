@@ -12,6 +12,10 @@ its context. The routes of ``crit serve`` are served per project:
     GET  /v1/roles                           the roles an agent can play
     GET  /v1/projects                        the projects
     POST /v1/projects                        {"name": "..."}: a new, empty project
+    GET  /v1/projects/{name}/files?path=DIR  a folder of the project (read only)
+    GET  /v1/projects/{name}/files/search?q= project files whose path matches (for @mentions)
+    GET  /v1/projects/{name}/file?path=FILE  a file's text (read only, at most 1 MB)
+    GET  /v1/projects/{name}/git             the project's git branch, status and diff (local git, read only)
     *    /v1/projects/{name}/<route>         a ``crit serve`` route (sessions, events, ...) on that project
 
 The API needs the bearer token (``Authorization: Bearer ...``). The page reads it from the
@@ -50,9 +54,16 @@ from critique_bot.server import (
 #: A project's folder name: what the page and the API call it.
 PROJECT_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 _PROJECT_ROUTE = re.compile(r"/v1/projects/(?P<project>[a-z0-9][a-z0-9._-]{0,63})(?P<rest>/.*)")
-#: The page's files, served from critique_bot/host_ui/.
-_PAGES = {"/": ("index.html", "text/html; charset=utf-8"), "/index.html": ("index.html", "text/html; charset=utf-8"),
-          "/ui.js": ("ui.js", "text/javascript; charset=utf-8"), "/ui.css": ("ui.css", "text/css; charset=utf-8")}
+#: The page's files, served from critique_bot/host_ui/ (a flat folder: a name, no path).
+_PAGE_FILE = re.compile(r"/(?P<name>[a-z0-9][a-z0-9_-]{0,40}\.(?:html|js|css|svg))")
+_PAGE_TYPES = {"html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8",
+               "css": "text/css; charset=utf-8", "svg": "image/svg+xml"}
+#: Folders the file browser and the @-mention search leave out.
+_HIDDEN_DIRS = frozenset({".git", ".crit", ".bot", "node_modules", "__pycache__", ".gradle", ".idea", ".venv", "venv"})
+_SEARCH_SKIP = _HIDDEN_DIRS | {"build", "out", "dist", "target", ".cache"}
+MAX_FILE_BYTES = 1_000_000
+MAX_LISTING = 2000
+MAX_DIFF_BYTES = 400_000
 
 
 class HostError(RuntimeError):
@@ -205,14 +216,27 @@ class HostServer:
             "started": datetime.now(timezone.utc).isoformat(timespec="seconds"), "token_file": str(token_file()),
         }, indent=2) + "\n")
 
+    def _context_tokens(self) -> int | None:
+        if self.config.local.num_ctx:
+            return int(self.config.local.num_ctx)
+        try:
+            return model_api.context_tokens(self.config)
+        except Exception:  # noqa: BLE001 - the page shows no meter instead
+            return None
+
     # ------------------------------------------------------------------ the page
 
     def public_page(self, path: str) -> tuple[str, bytes] | None:
-        found = _PAGES.get(path)
-        if found is None:
+        name = "index.html" if path in {"/", "/index.html"} else None
+        if name is None:
+            match = _PAGE_FILE.fullmatch(path)
+            if match is None:
+                return None
+            name = match["name"]
+        item = resources.files("critique_bot").joinpath("host_ui", name)
+        if not item.is_file():
             return None
-        name, content_type = found
-        return content_type, resources.files("critique_bot").joinpath("host_ui", name).read_bytes()
+        return _PAGE_TYPES[name.rsplit(".", 1)[1]], item.read_bytes()
 
     # ------------------------------------------------------------------ the routes
 
@@ -221,12 +245,16 @@ class HostServer:
         if match:
             routes = self.projects.routes(match["project"])
             rest = match["rest"]
+            if method == "GET" and rest in {"/files", "/files/search", "/file", "/git"}:
+                folder = self.projects.root / match["project"]
+                return _project_view(folder, rest, query)
             if rest == "/health":
                 return {"ok": True, "project": match["project"], "sessions": len(routes.engine.list_live())}
             return routes.route(method, "/v1" + rest, query, body, handler)
         if path == "/v1/health" and method == "GET":
             return {"ok": True, "version": __version__, "projects_root": str(self.projects.root),
-                    "projects": len(self.projects.names()), "model": model_api.model_label(self.config)}
+                    "projects": len(self.projects.names()), "model": model_api.model_label(self.config),
+                    "model_name": self.config.model or "", "context_tokens": self._context_tokens()}
         if path == "/v1/roles" and method == "GET":
             from critique_bot.roles import ROLES
 
@@ -238,6 +266,102 @@ class HostServer:
                 return 201, self.projects.create(str(_object(body).get("name") or ""))
             raise HttpError(405, "method_not_allowed", f"{method} is not allowed on {path}")
         raise HttpError(404, "not_found", f"no route {path}")
+
+
+def _inside(root: Path, raw: str) -> Path:
+    """``raw`` (relative to the project) as a path inside ``root``; 400 when it leaves it."""
+    text = (raw or "").strip().lstrip("/")
+    target = (root / text).resolve()
+    try:
+        target.relative_to(root.resolve())
+    except ValueError as exc:
+        raise HttpError(400, "bad_request", "the path leaves the project") from exc
+    return target
+
+
+def _rel(root: Path, path: Path) -> str:
+    return path.relative_to(root.resolve()).as_posix() if path != root.resolve() else ""
+
+
+def _project_view(folder: Path, rest: str, query: dict[str, list[str]]) -> Any:
+    """The read-only views of a project folder: a listing, a search, one file, git."""
+    root = folder.resolve()
+    arg = lambda key: (query.get(key) or [""])[0]  # noqa: E731
+    if rest == "/files":
+        target = _inside(root, arg("path"))
+        if not target.is_dir():
+            raise HttpError(404, "not_found", "no such folder in the project")
+        entries = []
+        try:
+            items = sorted(target.iterdir(), key=lambda item: (not item.is_dir(), item.name.lower()))
+        except OSError as exc:
+            raise HttpError(500, "internal", f"cannot list the folder: {exc}") from exc
+        for item in items:
+            if item.name in _HIDDEN_DIRS:
+                continue
+            try:
+                is_dir = item.is_dir()
+                size = 0 if is_dir else item.stat().st_size
+            except OSError:
+                continue
+            entries.append({"name": item.name, "type": "dir" if is_dir else "file", "size": size})
+            if len(entries) >= MAX_LISTING:
+                break
+        return {"path": _rel(root, target), "entries": entries, "truncated": len(entries) >= MAX_LISTING}
+    if rest == "/files/search":
+        needle = arg("q").strip().lower()
+        found: list[str] = []
+        seen = 0
+        for base, dirs, files in os.walk(root):
+            dirs[:] = sorted(d for d in dirs if d not in _SEARCH_SKIP)
+            for name in sorted(files):
+                seen += 1
+                rel = (Path(base) / name).relative_to(root).as_posix()
+                if not needle or needle in rel.lower():
+                    found.append(rel)
+                if len(found) >= 50 or seen >= 50_000:
+                    break
+            if len(found) >= 50 or seen >= 50_000:
+                break
+        found.sort(key=lambda rel: (needle not in rel.rsplit("/", 1)[-1].lower(), len(rel), rel))
+        return {"files": found}
+    if rest == "/file":
+        target = _inside(root, arg("path"))
+        if not target.is_file():
+            raise HttpError(404, "not_found", "no such file in the project")
+        size = target.stat().st_size
+        with target.open("rb") as handle:
+            data = handle.read(MAX_FILE_BYTES)
+        binary = b"\0" in data[:8192]
+        return {"path": _rel(root, target), "size": size, "binary": binary, "truncated": size > MAX_FILE_BYTES,
+                "text": "" if binary else data.decode("utf-8", "replace")}
+    return _git_view(root)
+
+
+def _git_view(root: Path) -> dict[str, Any]:
+    """Branch, status and the diff against HEAD (untracked files listed), by the local git only."""
+    import subprocess  # nosec B404 - git with fixed arguments, no shell
+
+    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
+
+    def git(*args: str) -> str | None:
+        try:
+            done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, timeout=15, env=env,  # nosec B603 B607
+                                  check=False)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return done.stdout.decode("utf-8", "replace") if done.returncode == 0 else None
+
+    if git("rev-parse", "--is-inside-work-tree") is None:
+        return {"repo": False}
+    branch = (git("rev-parse", "--abbrev-ref", "HEAD") or "").strip()
+    status = []
+    for line in (git("status", "--porcelain=v1", "--untracked-files=all") or "").splitlines()[:2000]:
+        if len(line) > 3:
+            status.append({"code": line[:2], "path": line[3:]})
+    diff = git("diff", "HEAD", "--no-color", "--no-ext-diff") or git("diff", "--no-color", "--no-ext-diff") or ""
+    truncated = len(diff) > MAX_DIFF_BYTES
+    return {"repo": True, "branch": branch, "status": status, "diff": diff[:MAX_DIFF_BYTES], "truncated": truncated}
 
 
 def page_url(server: HostServer, shown_host: str | None = None) -> str:
