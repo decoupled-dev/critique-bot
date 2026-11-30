@@ -230,7 +230,7 @@ A project's `.crit/mcp.json` needs `crit trust .crit/mcp.json` first.
 
 An agent is a profile: instructions, a tool allowlist, limits. The former roles are now
 built-in agents (`code-reviewer`, `aosp-expert`, `expert-developer`, `ai-expert`,
-`test-engineer`, `android-app-engineer`, `generic`), and `/role` is an alias of `/agent`.
+`test-engineer`, `android-app-engineer`), and `/role` is an alias of `/agent`.
 
 `.crit/agents/reviewer.md`:
 

@@ -212,7 +212,7 @@ class AgentCliTests(unittest.TestCase):
                 self.assertEqual(agent_main(["--repo-dir", str(root), "fix it"]), 0)
                 pick.assert_not_called()
                 settings = json.loads((root / ".crit" / "settings.json").read_text(encoding="utf-8"))
-                self.assertEqual(settings["role"], "generic")
+                self.assertEqual(settings["role"], "expert-developer")
 
     def test_submit_rejects_agent(self) -> None:
         code = main(["submit", "--config", "config.json", "--mode", "agent"])

@@ -216,7 +216,8 @@ def load_agent_instructions(tool_format: str = TOOL_FORMAT_TAGS) -> str:
 
 
 def load_role_instructions(role_id: object, root: Path | None = None) -> str:
-    """The ``ROLE_...`` section of prompts/agent.txt for a role; "" for Generic or a role without one.
+    """The ``ROLE_...`` text of prompts/agent.txt for a role: the Expert Developer core, then the
+    specialist's own section for a role that builds on it (``Role.core``).
 
     A name that is no role but a file-defined agent (``.crit/agents/<name>.md``, ``/agent``)
     gives that agent's instructions.
@@ -225,7 +226,13 @@ def load_role_instructions(role_id: object, root: Path | None = None) -> str:
         found = _file_agent(role_id, root)
         if found is not None:
             return found.body
-    return load_prompt_sections().get(roles.section_key(role_id), "").strip()
+    sections = load_prompt_sections()
+    role = roles.role_by_id(role_id)
+    own = sections.get(roles.section_key(role.id), "").strip()
+    if role.core:
+        core = sections.get(roles.section_key(roles.DEFAULT), "").strip()
+        return "\n\n".join(part for part in (core, own) if part)
+    return own
 
 
 def _file_agent(name: object, root: Path | None) -> Any:

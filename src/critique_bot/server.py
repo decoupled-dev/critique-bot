@@ -153,79 +153,16 @@ class _BoundedServer(ThreadingHTTPServer):
             self.slots.release()
 
 
-class CritServer:
-    """The HTTP server around an :class:`Engine`."""
+class EngineRoutes:
+    """The API routes on one :class:`Engine` (one project). ``crit serve`` serves one;
+    ``crit host`` (critique_bot.host) serves one per project under ``/v1/projects/{name}``."""
 
-    def __init__(self, engine: Engine, *, host: str = DEFAULT_HOST, port: int = 0, insecure: bool = False,
-                 token: str | None = None, publish: bool = True) -> None:
-        check_bind(host, insecure=insecure)
+    engine: Engine
+    stopping: threading.Event
+
+    def __init__(self, engine: Engine, stopping: threading.Event | None = None) -> None:
         self.engine = engine
-        self.host = host
-        self.token = token or secrets.token_urlsafe(32)
-        self.publish = publish
-        self.stopping = threading.Event()
-        handler = type("Handler", (_Handler,), {"app": self})
-        try:
-            family = socket.AF_INET6 if ":" in host.strip("[]") else socket.AF_INET
-            server_class = type("Server", (_BoundedServer,), {"address_family": family, "daemon_threads": True,
-                                                               "slots": threading.BoundedSemaphore(MAX_CONNECTIONS)})
-            self.httpd = server_class((host.strip("[]"), port), handler)
-        except OSError as exc:
-            raise ServerError(f"cannot listen on {host}:{port}: {exc}") from exc
-        self.port = int(self.httpd.server_address[1])
-        shown = f"[{host.strip('[]')}]" if ":" in host.strip("[]") else host
-        self.url = f"http://{shown}:{self.port}"
-        self._thread: threading.Thread | None = None
-
-    def start(self) -> str:
-        """Serve on a background thread; returns the URL."""
-        self._publish()
-        self._thread = threading.Thread(target=self.httpd.serve_forever, name="crit-serve", daemon=True)
-        self._thread.start()
-        return self.url
-
-    def serve_forever(self) -> None:
-        self._publish()
-        try:
-            self.httpd.serve_forever()
-        finally:
-            self.close()
-
-    def close(self) -> None:
-        if self.stopping.is_set():
-            return
-        self.stopping.set()
-        if self._thread is not None:
-            self.httpd.shutdown()
-        self.httpd.server_close()
-        self.engine.close()
-        if self.publish:
-            self._unpublish()
-
-    def _publish(self) -> None:
-        if not self.publish:
-            return
-        info = {
-            "url": self.url,
-            "host": self.host,
-            "port": self.port,
-            "pid": os.getpid(),
-            "project": str(self.engine.home.root),
-            "started": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "version": __version__,
-            "token_file": str(token_file()),
-        }
-        _write_private(token_file(), self.token + "\n")
-        _write_private(server_file(), json.dumps(info, indent=2) + "\n")
-
-    def _unpublish(self) -> None:
-        try:
-            info = json.loads(server_file().read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return
-        if info.get("pid") == os.getpid() and info.get("port") == self.port:
-            server_file().unlink(missing_ok=True)
-            token_file().unlink(missing_ok=True)
+        self.stopping = stopping or threading.Event()
 
     # ------------------------------------------------------------------ the routes
 
@@ -397,6 +334,81 @@ class CritServer:
             raise HttpError(404, "not_found", str(exc)) from exc
 
 
+class CritServer(EngineRoutes):
+    """The HTTP server around an :class:`Engine`."""
+
+    def __init__(self, engine: Engine, *, host: str = DEFAULT_HOST, port: int = 0, insecure: bool = False,
+                 token: str | None = None, publish: bool = True) -> None:
+        check_bind(host, insecure=insecure)
+        self.engine = engine
+        self.host = host
+        self.token = token or secrets.token_urlsafe(32)
+        self.publish = publish
+        self.stopping = threading.Event()
+        handler = type("Handler", (_Handler,), {"app": self})
+        try:
+            family = socket.AF_INET6 if ":" in host.strip("[]") else socket.AF_INET
+            server_class = type("Server", (_BoundedServer,), {"address_family": family, "daemon_threads": True,
+                                                               "slots": threading.BoundedSemaphore(MAX_CONNECTIONS)})
+            self.httpd = server_class((host.strip("[]"), port), handler)
+        except OSError as exc:
+            raise ServerError(f"cannot listen on {host}:{port}: {exc}") from exc
+        self.port = int(self.httpd.server_address[1])
+        shown = f"[{host.strip('[]')}]" if ":" in host.strip("[]") else host
+        self.url = f"http://{shown}:{self.port}"
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> str:
+        """Serve on a background thread; returns the URL."""
+        self._publish()
+        self._thread = threading.Thread(target=self.httpd.serve_forever, name="crit-serve", daemon=True)
+        self._thread.start()
+        return self.url
+
+    def serve_forever(self) -> None:
+        self._publish()
+        try:
+            self.httpd.serve_forever()
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        if self.stopping.is_set():
+            return
+        self.stopping.set()
+        if self._thread is not None:
+            self.httpd.shutdown()
+        self.httpd.server_close()
+        self.engine.close()
+        if self.publish:
+            self._unpublish()
+
+    def _publish(self) -> None:
+        if not self.publish:
+            return
+        info = {
+            "url": self.url,
+            "host": self.host,
+            "port": self.port,
+            "pid": os.getpid(),
+            "project": str(self.engine.home.root),
+            "started": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "version": __version__,
+            "token_file": str(token_file()),
+        }
+        _write_private(token_file(), self.token + "\n")
+        _write_private(server_file(), json.dumps(info, indent=2) + "\n")
+
+    def _unpublish(self) -> None:
+        try:
+            info = json.loads(server_file().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if info.get("pid") == os.getpid() and info.get("port") == self.port:
+            server_file().unlink(missing_ok=True)
+            token_file().unlink(missing_ok=True)
+
+
 def agent_mode(agent: Any) -> str:
     """The permission mode a file-defined agent runs in headless: its own, but an agent file the
     user has not approved cannot loosen it (Stage 6), and read-only is ask with no one answering."""
@@ -481,6 +493,12 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _dispatch(self, method: str) -> None:
         try:
+            if method == "GET":
+                page = getattr(self.app, "public_page", None)
+                found = page(urlsplit(self.path).path) if callable(page) else None
+                if found is not None:
+                    self._page(*found)
+                    return
             self._authorize()
             parts = urlsplit(self.path)
             body = self._body() if method in {"POST", "PUT"} else None
@@ -539,6 +557,21 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         if status == 401:
             self.send_header("WWW-Authenticate", 'Bearer realm="crit"')
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _page(self, content_type: str, data: bytes) -> None:
+        """A page anyone who reaches the port may load: it holds no secret (the API still needs the token)."""
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+                         "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
         self.end_headers()
         self.wfile.write(data)
 

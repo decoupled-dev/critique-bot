@@ -924,6 +924,7 @@ SUBCOMMANDS = {
     "mcp": "list MCP servers; approve a server's changed tool definitions",
     "memory": "the project memory: status, show, review proposed conventions, export, prune (crit memory --help)",
     "serve": "serve this project's sessions over HTTP for other clients (crit serve --help)",
+    "host": "serve many projects with a web page to create agents and chat with them (crit host --help)",
     "attach": "connect this terminal to a session of a running crit serve (crit attach --help)",
     "run": "one headless task: crit run [--agent NAME] [--json] \"task\" (events as JSON lines)",
 }
@@ -1103,6 +1104,7 @@ def _main(argv: list[str] | None = None) -> int:
             "fork": _main_fork,
             "memory": _main_memory,
             "serve": _main_serve,
+            "host": _main_host,
             "attach": _main_attach,
             "run": _main_headless,
         }
@@ -1225,6 +1227,52 @@ def _main_serve(argv: list[str]) -> int:
         return 1
     print(f"crit serve: {app.url} for {home.root}", file=sys.stderr)
     print(f"token: {server.token_file()} (crit attach reads it)", file=sys.stderr, flush=True)
+    try:
+        app.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+def _main_host(argv: list[str]) -> int:
+    """``crit host``: many projects and a web page for their agents (see host.py)."""
+    from critique_bot import host as host_mod
+    from critique_bot import server
+
+    parser = argparse.ArgumentParser(prog="crit host", description=(
+        "Serve every project under a folder, with a web page to create agents and chat with them. "
+        "Open the address it prints (the token is after #). Each project keeps its own .crit."))
+    parser.add_argument("--projects", default=os.environ.get("CRIT_PROJECTS") or str(Path.home() / "crit-projects"),
+                        help="the folder that holds the projects (default: CRIT_PROJECTS, else ~/crit-projects)")
+    parser.add_argument("--config", default=None, help="the config file (default: as crit finds it)")
+    parser.add_argument("--model", default=None, help="the model for new agents")
+    parser.add_argument("--port", type=int, default=8765, help="the port (default: 8765)")
+    parser.add_argument("--listen", default=None, metavar="ADDRESS",
+                        help="listen on this address instead of 127.0.0.1 (in a container: 0.0.0.0, with --insecure)")
+    parser.add_argument("--insecure", action="store_true",
+                        help="allow a non-loopback --listen address without TLS (a container's own network only)")
+    parser.add_argument("--token-env", default="CRIT_HOST_TOKEN",
+                        help="take the token from this environment variable when it is set (default: CRIT_HOST_TOKEN)")
+    args = parser.parse_args(argv)
+    listen = args.listen or server.DEFAULT_HOST
+    found = _find_config(args.config, args.projects, ask=False)
+    if isinstance(found, int):
+        return found
+    try:
+        config = load_config(found, model_override=args.model)
+        _log_config(config)
+    except ConfigError as exc:
+        return _config_error(exc)
+    token = (os.environ.get(args.token_env) or "").strip() or None
+    try:
+        app = host_mod.HostServer(Path(args.projects), config, host=listen, port=args.port,
+                                  insecure=args.insecure, token=token)
+    except (server.ServerError, host_mod.HostError) as exc:
+        log.notice(f"crit host: {exc}")
+        return 1
+    shown = "127.0.0.1" if listen in {"0.0.0.0", "::", "[::]"} else None  # nosec B104 - a display name
+    print(f"crit host: projects in {app.projects.root}", file=sys.stderr)
+    print(f"open: {host_mod.page_url(app, shown)}", file=sys.stderr, flush=True)
     try:
         app.serve_forever()
     except KeyboardInterrupt:

@@ -34,21 +34,21 @@ class WelcomeTests(unittest.TestCase):
 
 class RoleScreenTests(unittest.TestCase):
     def test_frame_lists_the_roles_and_the_highlighted_summary(self) -> None:
-        frame = render_roles(cursor=1, committed=6)
+        frame = render_roles(cursor=2, committed=0)
         self.assertIn("Welcome to crit", frame)
         self.assertIn("Choose the role crit plays in this project", frame)
         self.assertIn("/role changes it later", frame)
         self.assertIn("> \033[1mAOSP Expert\033[0m", frame)
-        self.assertIn("✓ Generic", frame)
+        self.assertIn("✓ Expert Developer", frame)
         self.assertIn("Android platform work", frame)
-        for label in ("Code Reviewer", "Expert Developer", "AI Expert", "Test Engineer", "Android App Engineer"):
+        for label in ("Code Reviewer", "AI Expert", "Test Engineer", "Android App Engineer"):
             self.assertIn(label, frame)
         fresh = render_roles(cursor=0, committed=None)
         self.assertNotIn("✓", fresh)
 
     def test_arrows_move_and_enter_returns_the_id(self) -> None:
-        # The cursor starts on Generic (the last row), so Enter alone keeps the default.
-        keys = iter(["down", "up", "up", "up", "enter"])
+        # The cursor starts on Expert Developer (the first row), so Enter alone keeps the default.
+        keys = iter(["up", "down", "down", "down", "down", "enter"])
         chunks: list[str] = []
         chosen = pick_role(read_key=lambda: next(keys), write=chunks.append)
         self.assertEqual(chosen, "ai-expert")
@@ -56,12 +56,12 @@ class RoleScreenTests(unittest.TestCase):
         self.assertIn("LLM APIs", chunks[-1])
 
     def test_starts_on_generic_or_on_the_stored_role(self) -> None:
-        self.assertEqual(pick_role(read_key=lambda: "enter", write=lambda _text: None), "generic")
+        self.assertEqual(pick_role(read_key=lambda: "enter", write=lambda _text: None), "expert-developer")
         chosen = pick_role(selected="AOSPExpert", read_key=lambda: "enter", write=lambda _text: None)
         self.assertEqual(chosen, "aosp-expert")
-        keys = iter(["up", "enter"])
-        chosen = pick_role(selected="generic", read_key=lambda: next(keys), write=lambda _text: None)
-        self.assertEqual(chosen, "android-app-engineer")
+        keys = iter(["down", "enter"])
+        chosen = pick_role(selected="generic", read_key=lambda: next(keys), write=lambda _text: None)  # old name
+        self.assertEqual(chosen, "code-reviewer")
 
     def test_escape_leaves_without_a_choice(self) -> None:
         self.assertIsNone(pick_role(read_key=lambda: "cancel", write=lambda _text: None))

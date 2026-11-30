@@ -288,15 +288,16 @@ The instructions from [`prompts/agent.txt`](../prompts/agent.txt) go out in fron
 
 A role is the persona the instructions are shaped around. The first `crit` in a folder picks one from the project's files, without a question, and stores it as `"role"` in `.crit/settings.json`; the log file names it (`Role for this project: ...`). The role's paragraph goes out right after the standard instructions in every new conversation. The header box and `/status` show the current role.
 
+Expert Developer is the default and the core: the specialists that change code (AOSP, Android app, AI, tests) send its paragraph first and their own after it. The Code Reviewer stands alone, since it reports instead of changing code. (The old Generic role was merged into Expert Developer; a stored `"generic"` means the default.)
+
 | Role | `"role"` | What changes |
 | --- | --- | --- |
+| Expert Developer | `expert-developer` | The default and the core: complete, production-grade changes that follow the codebase's own patterns, with tests and a passing build. |
 | Code Reviewer | `code-reviewer` | Reads the diff, callers, and tests; reports findings by severity (correctness, security, API breaks, missing tests, conventions) with file, line, and the smallest fix. Rewrites code only when the task asks for a fix. |
 | AOSP Expert | `aosp-expert` | Android platform work: frameworks, system services, HALs, SELinux, Soong, vendor partitions, Automotive. Keeps changes in the owning layer and respects the Treble boundary. Pins the `aosp` skill. |
-| Expert Developer | `expert-developer` | Complete, production-grade changes that follow the codebase's own patterns, with tests and a passing build. |
 | AI Expert | `ai-expert` | Software that uses ML models and LLM APIs: prompts, tool calling, agents, retrieval, evaluation, on-device inference. Treats model output as untrusted. |
 | Test Engineer | `test-engineer` | Tests that prove behavior in the project's framework; a failing test first for a bug; production code changes only when a test exposes a bug. |
 | Android App Engineer | `android-app-engineer` | Kotlin, Jetpack, Compose, Hilt, coroutines, Gradle; lifecycle, permissions, process death. Pins the `android` skill. |
-| Generic | `generic` | The standard instructions only. The default when nothing is stored. |
 
 `crit --role NAME` sets the role for one run (`AOSPExpert`, `aosp-expert`, and `aosp expert` all work). On a project with no stored role it is stored too; later it applies to that run only. `/role NAME` during a session stores the role and starts a new conversation for the next task. A piped run (no terminal) never asks: it uses the stored role or Generic. The text of each role is a `<<<ROLE_...>>>` section of [`prompts/agent.txt`](../prompts/agent.txt).
 
@@ -508,7 +509,7 @@ On Linux and macOS the same lines use `./gradlew`.
 | `deny` | Rules for steps that never run, in every mode and in helper conversations, in the same form as `allow`: `["rm -rf*", "git push*", "edit(build.gradle*)"]`. A command is denied when any part of it matches. |
 | `auto_questions` | `"ask"` keeps showing the model's questions in auto mode. The default, `"decide"`, tells the model to choose itself. |
 | `skills` | Skills sent with every task, for example `["aosp", "aaos"]`. The role's own skills (see [Roles](#roles)) are added to these. |
-| `role` | The role crit plays in this project: `code-reviewer`, `aosp-expert`, `expert-developer`, `ai-expert`, `test-engineer`, `android-app-engineer`, or `generic`. Asked on the first interactive run; `/role` and `--role` change it. See [Roles](#roles). |
+| `role` | The role crit plays in this project: `code-reviewer`, `aosp-expert`, `expert-developer`, `ai-expert`, `test-engineer`, or `android-app-engineer` (default `expert-developer`). Asked on the first interactive run; `/role` and `--role` change it. See [Roles](#roles). |
 | `auto_skills` | `false` stops choosing skills from the task and project files; pinned skills still go. Default `true`. |
 | `max_skills` | How many skills go with one task. Default 2. |
 | `network_commands` | `"block"` (the default): commands that can send data off the PC do not run. `"ask"`: they run after a yes, asked in every mode. See [security.md](security.md). |

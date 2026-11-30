@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>crit</title>
+<link rel="stylesheet" href="/ui.css">
+</head>
+<body>
+<header class="top">
+  <span class="brand">crit</span>
+  <span id="model" class="muted"></span>
+  <span id="conn" class="pill">connecting…</span>
+</header>
+
+<div id="login" class="login" hidden>
+  <h1>Sign in to crit host</h1>
+  <p>Open the address <code>crit host</code> printed (it ends in <code>#token=…</code>), or paste the token here.
+     In the container: <code>docker logs crit</code> shows it.</p>
+  <form id="login-form">
+    <input id="login-token" type="password" autocomplete="off" placeholder="token" aria-label="token">
+    <button type="submit">Open</button>
+  </form>
+  <p id="login-error" class="error" role="alert"></p>
+</div>
+
+<main id="app" class="layout" hidden>
+  <nav class="side">
+    <section>
+      <h2>Projects</h2>
+      <ul id="projects" class="list"></ul>
+      <form id="new-project" class="inline">
+        <input id="project-name" placeholder="new-project" pattern="[a-z0-9][a-z0-9._-]{0,63}" required
+               aria-label="new project name">
+        <button type="submit">Add</button>
+      </form>
+    </section>
+    <section id="agents-section" hidden>
+      <h2>Agents <span id="project-title" class="muted"></span></h2>
+      <ul id="agents" class="list"></ul>
+      <details id="new-agent-box" open>
+        <summary>New agent</summary>
+        <form id="new-agent" class="stack">
+          <label>Name <input id="agent-title" placeholder="what this agent is for" required></label>
+          <label>Role <select id="agent-role"><option value="">(the project's)</option></select></label>
+          <label>Permissions
+            <select id="agent-mode">
+              <option value="ask">ask: approve edits and commands</option>
+              <option value="edits">edits: edits run, commands ask</option>
+              <option value="auto">auto: everything runs</option>
+              <option value="plan">plan: plan first, then approve</option>
+            </select>
+          </label>
+          <label>First task <textarea id="agent-task" rows="3" placeholder="optional"></textarea></label>
+          <button type="submit">Create agent</button>
+        </form>
+      </details>
+    </section>
+  </nav>
+
+  <section class="chat">
+    <div id="empty" class="empty">Pick or create a project, then an agent.</div>
+    <div id="chat" hidden>
+      <div class="chat-head">
+        <strong id="agent-name"></strong>
+        <span id="agent-state" class="pill"></span>
+        <span class="spacer"></span>
+        <label class="muted">mode
+          <select id="mode">
+            <option>ask</option><option>edits</option><option>auto</option><option>plan</option>
+          </select>
+        </label>
+        <button id="undo" type="button" title="restore the files the last task changed">Undo</button>
+        <button id="stop" type="button" title="stop the running task">Stop</button>
+      </div>
+      <ol id="log" class="log" aria-live="polite"></ol>
+      <div id="requests"></div>
+      <form id="composer" class="composer">
+        <textarea id="message" rows="3" placeholder="Message the agent (Enter sends, Shift+Enter is a new line)"></textarea>
+        <button type="submit">Send</button>
+      </form>
+    </div>
+  </section>
+</main>
+<script src="/ui.js"></script>
+</body>
+</html>

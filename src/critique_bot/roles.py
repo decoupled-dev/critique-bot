@@ -5,6 +5,10 @@ The first ``crit`` in a folder picks one from the project's files (:func:`detect
 and stores it as ``"role"`` in ``.crit/settings.json``; ``/role`` and ``--role`` change it. Each role's
 model-facing text is a ``<<<ROLE_...>>>`` section of ``prompts/agent.txt``
 (see :func:`section_key`); this module only knows the names.
+
+One core role, Expert Developer, is the default (the old Generic role was merged into it,
+2026-11-30). The specialists that change code (AOSP, Android app, AI, tests) build on it: their
+text comes after the core's (``Role.core``). The Code Reviewer stands alone: it reports.
 """
 
 from __future__ import annotations
@@ -20,12 +24,22 @@ class Role:
     summary: str
     #: Built-in skills sent with every task in this role (on top of the "skills" setting).
     skills: tuple[str, ...] = ()
+    #: The Expert Developer core goes in front of this role's own text.
+    core: bool = False
 
 
-GENERIC = "generic"
+#: The default role: the Expert Developer core on its own.
+DEFAULT = "expert-developer"
+#: The old name of the default (settings that say "generic" mean the default now).
+GENERIC = DEFAULT
 CODE_REVIEWER = "code-reviewer"
 
 ROLES: tuple[Role, ...] = (
+    Role(
+        DEFAULT,
+        "Expert Developer",
+        "The default: complete, production-grade changes that follow the codebase's own patterns, with tests and a passing build.",
+    ),
     Role(
         "code-reviewer",
         "Code Reviewer",
@@ -34,34 +48,28 @@ ROLES: tuple[Role, ...] = (
     Role(
         "aosp-expert",
         "AOSP Expert",
-        "Android platform work: frameworks, system services, HALs, SELinux, Soong builds, vendor partitions, Automotive.",
+        "The core plus Android platform work: frameworks, system services, HALs, SELinux, Soong builds, vendor partitions, Automotive.",
         skills=("aosp",),
-    ),
-    Role(
-        "expert-developer",
-        "Expert Developer",
-        "Complete, production-grade changes that follow the codebase's own patterns, with tests and a passing build.",
-    ),
-    Role(
-        "ai-expert",
-        "AI Expert",
-        "Software that uses ML models and LLM APIs: prompts, tool calling, agents, retrieval, evaluation, on-device inference.",
-    ),
-    Role(
-        "test-engineer",
-        "Test Engineer",
-        "Tests that prove behavior: the project's framework, boundaries and error paths, a failing test first for a bug.",
+        core=True,
     ),
     Role(
         "android-app-engineer",
         "Android App Engineer",
-        "Android apps with Kotlin, Jetpack, Compose, Hilt, coroutines, and Gradle; lifecycle, permissions, and process death.",
+        "The core plus Android apps: Kotlin, Jetpack, Compose, Hilt, coroutines, and Gradle; lifecycle, permissions, process death.",
         skills=("android",),
+        core=True,
     ),
     Role(
-        GENERIC,
-        "Generic",
-        "No extra persona: the standard crit instructions only.",
+        "ai-expert",
+        "AI Expert",
+        "The core plus software that uses ML models and LLM APIs: prompts, tool calling, agents, retrieval, evaluation.",
+        core=True,
+    ),
+    Role(
+        "test-engineer",
+        "Test Engineer",
+        "The core plus tests that prove behavior: the project's framework, boundaries and error paths, a failing test first.",
+        core=True,
     ),
 )
 
@@ -87,9 +95,10 @@ _ALIASES = {
     "androidapp": "android-app-engineer",
     "androidengineer": "android-app-engineer",
     "app": "android-app-engineer",
-    "default": GENERIC,
-    "none": GENERIC,
-    "general": GENERIC,
+    "default": DEFAULT,
+    "none": DEFAULT,
+    "general": DEFAULT,
+    "generic": DEFAULT,
 }
 
 
@@ -110,12 +119,12 @@ def normalize_role(raw: object) -> str | None:
 
 
 def role_by_id(role_id: object) -> Role:
-    """The role for an id (any spelling :func:`normalize_role` accepts); Generic when unknown."""
+    """The role for an id (any spelling :func:`normalize_role` accepts); the default when unknown."""
     found = normalize_role(role_id)
     for role in ROLES:
         if role.id == found:
             return role
-    return ROLES[-1]
+    return ROLES[0]
 
 
 def role_label(role_id: object) -> str:
@@ -123,7 +132,7 @@ def role_label(role_id: object) -> str:
 
 
 def role_skills(role_id: object) -> list[str]:
-    """Skills a role pins for every task. Generic and unknown roles pin none."""
+    """Skills a role pins for every task. The default and unknown roles pin none."""
     return list(role_by_id(role_id).skills)
 
 
@@ -141,11 +150,11 @@ _SKIP_DIRS = frozenset({".git", ".crit", ".bot", "node_modules", "build", "out",
 
 
 def detect_role(root: object) -> str:
-    """A role for the project at ``root`` from its files; Generic when nothing clearly fits.
+    """A role for the project at ``root`` from its files; the default when nothing clearly fits.
 
     AOSP (a platform tree: ``.repo``, ``build/soong``, ``Android.bp`` at the top) > an Android
     app (an ``AndroidManifest.xml`` or the Android Gradle plugin) > AI (an ML or LLM package in
-    the Python requirements) > Generic. Only names and small build files are read.
+    the Python requirements) > the default. Only names and small build files are read.
     """
     from pathlib import Path
 

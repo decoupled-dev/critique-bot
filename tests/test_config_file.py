@@ -570,8 +570,8 @@ class RoleDetectionTests(unittest.TestCase):
             return roles.detect_role(tmp)
 
     def test_roles(self) -> None:
-        self.assertEqual(self._role({}), "generic")
-        self.assertEqual(self._role({"main.c": "int main(){}"}), "generic")
+        self.assertEqual(self._role({}), "expert-developer")
+        self.assertEqual(self._role({"main.c": "int main(){}"}), "expert-developer")
         self.assertEqual(self._role({"build/soong/README": ""}), "aosp-expert")
         self.assertEqual(self._role({".repo/manifest.xml": ""}), "aosp-expert")
         self.assertEqual(self._role({"app/src/main/AndroidManifest.xml": "<manifest/>"}), "android-app-engineer")
@@ -579,7 +579,7 @@ class RoleDetectionTests(unittest.TestCase):
         self.assertEqual(self._role({"feature/src/main/AndroidManifest.xml": ""}), "android-app-engineer")
         self.assertEqual(self._role({"requirements.txt": "anthropic>=0.30\nrequests\n"}), "ai-expert")
         self.assertEqual(self._role({"pyproject.toml": 'dependencies = ["torch", "numpy"]'}), "ai-expert")
-        self.assertEqual(self._role({"requirements.txt": "requests\nopenapi-spec\n"}), "generic")
+        self.assertEqual(self._role({"requirements.txt": "requests\nopenapi-spec\n"}), "expert-developer")
 
 
 if __name__ == "__main__":

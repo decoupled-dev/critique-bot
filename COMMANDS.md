@@ -114,7 +114,7 @@ In **general** and **chat**, if the prompt contains `{files}` or `{patch}`, thos
 | `--yes` / `--auto` (`crit -y`) | agent | Auto mode: run edits, commands, and web fetches without asking; risky commands still ask. Same as `"permissions": "auto"` in `.crit/settings.json`. |
 | `--plan` | agent | Plan mode: read the code and send a plan; you approve it before anything changes. |
 | `--permission-mode MODE` | agent | Start in `ask`, `edits` (accept file edits), `auto`, or `plan`. |
-| `--role NAME` | agent | The role crit plays: `code-reviewer`, `aosp-expert`, `expert-developer`, `ai-expert`, `test-engineer`, `android-app-engineer`, or `generic` (any spelling, e.g. `AOSPExpert`). Stored in `.crit/settings.json` when the project has none yet; otherwise for this run only. Otherwise the first `crit` in a folder picks one from the project's files. |
+| `--role NAME` | agent | The role crit plays: `code-reviewer`, `aosp-expert`, `expert-developer`, `ai-expert`, `test-engineer`, or `android-app-engineer` (default `expert-developer`; any spelling, e.g. `AOSPExpert`). Stored in `.crit/settings.json` when the project has none yet; otherwise for this run only. Otherwise the first `crit` in a folder picks one from the project's files. |
 | `--max-rounds N` | agent | Optional cap on tool rounds per task. Omit to run until the model stops. |
 | `--wait-timeout SEC` | submit | Seconds to wait for the worker (default 1800). |
 | `--label NAME` | submit | Override the job slug in the queue filename. Default: GitLab MR IID, CI job id, or `local`. |

@@ -229,7 +229,7 @@ class UIState:
     #: Skills /skills pinned for this session; they go with every task.
     pinned_skills: list[str] = field(default_factory=list)
     #: The role (roles.ROLE_IDS) the instructions are shaped around.
-    role: str = "generic"
+    role: str = roles.DEFAULT
     #: A role chosen with /role that the chat has not been re-seeded for yet.
     role_changed: str | None = None
     last_error: str = ""

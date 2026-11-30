@@ -1,0 +1,10 @@
+# The image needs only these: pyproject.toml, README.md, LICENSE, NOTICE, src/, docker/.
+*
+!pyproject.toml
+!README.md
+!LICENSE
+!NOTICE
+!src/
+!docker/
+**/__pycache__
+**/*.pyc

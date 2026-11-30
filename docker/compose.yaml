@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+# crit-gpu on the GPU PC: model + crit host in one isolated container.
+#
+#   MODELS_DIR=/data/models MODEL=Qwen3.6-27B-Q4_K_M.gguf docker compose -f docker/compose.yaml up -d
+#   docker compose -f docker/compose.yaml logs crit | grep open:     (the address with the token)
+#
+# Isolation: the network below has no outbound NAT (enable_ip_masquerade false), so the
+# container reaches nothing outside its own bridge: no internet, no LAN. The page is
+# published on the GPU PC's 127.0.0.1 only. The model folder is mounted read-only; the
+# projects and crit's state stay in the crit-work volume.
+name: crit-gpu
+
+services:
+  crit:
+    image: crit-gpu:latest
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: crit
+    command: ["--model", "/models/${MODEL:?set MODEL to the .gguf file name in MODELS_DIR}",
+              "--ctx", "${CTX:-131072}", "--parallel", "${PARALLEL:-2}"]
+    environment:
+      # The host's adb server, as the container sees it (see docker/README.md, "adb"). Empty: no adb.
+      ADB_SERVER: "${ADB_SERVER:-}"
+    ports:
+      - "127.0.0.1:${PORT:-8765}:8765"
+    volumes:
+      - "${MODELS_DIR:?set MODELS_DIR to the folder with the .gguf files}:/models:ro"
+      - crit-work:/work
+    gpus: all
+    networks: [isolated]
+    dns: [127.0.0.1]              # no name lookups leave the container
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    shm_size: "2gb"
+    restart: unless-stopped
+
+networks:
+  isolated:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+      com.docker.network.bridge.name: crit-isolated
+    ipam:
+      config:
+        - subnet: 172.30.99.0/24
+          gateway: 172.30.99.1
+
+volumes:
+  crit-work:

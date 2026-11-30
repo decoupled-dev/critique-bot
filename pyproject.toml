@@ -43,7 +43,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 critique_bot = ["prompts/*.txt", "prompts/flows/*.txt", "skills/*/SKILL.md", "profiles/*.json", "profiles/servers/*.json", "agents/*.md",
-                "packs/*/tools/*.json", "packs/*/agents/*.md"]
+                "packs/*/tools/*.json", "packs/*/agents/*.md", "host_ui/*"]
 
 [tool.bandit]
 # Reviewed false positives (see docs/security.md, "Scans"):
