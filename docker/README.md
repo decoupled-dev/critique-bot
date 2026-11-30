@@ -18,7 +18,21 @@ GPU PC
 - An NVIDIA driver for CUDA 12.8 or later (driver 570+).
 - A GGUF model file, for example `Qwen3.6-27B-Q4_K_M.gguf` in `/data/models`.
 
-## Build or load the image
+## Get the image
+
+**From the GitHub Release** (plain HTTPS, no registry, no token): the image is split into
+500 MB parts on the pre-release
+[crit-gpu-f03b088](https://github.com/decoupled-dev/critique-bot/releases/tag/crit-gpu-f03b088).
+
+```bash
+base=https://github.com/decoupled-dev/critique-bot/releases/download/crit-gpu-f03b088
+for n in 00 01 02 03 04 05; do curl -fLO --retry 5 $base/crit-gpu.tar.gz.part-$n; done
+curl -fLO $base/crit-gpu-2026-11-30.tar.gz.sha256
+cat crit-gpu.tar.gz.part-* > crit-gpu-2026-11-30.tar.gz
+sha256sum -c crit-gpu-2026-11-30.tar.gz.sha256 && docker load < crit-gpu-2026-11-30.tar.gz
+```
+
+**Or build or save it yourself:**
 
 On a machine with network access, from the repository root:
 
