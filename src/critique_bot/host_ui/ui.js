@@ -721,7 +721,7 @@ function closeAgent() {
   $("conversation").hidden = true;
   $("composer").hidden = true;
   $("chat-bar").hidden = true;
-  $("status").hidden = true;
+  $("status").hidden = true; $("send-stop").hidden = true;
   $("requests").replaceChildren();
   $("empty").hidden = false;
   drawAgentSelect();
@@ -879,7 +879,7 @@ function toolLine(step) {
 function finishTask(event) {
   const task = state.task;
   state.task = null;
-  $("status").hidden = true;
+  $("status").hidden = true; $("send-stop").hidden = true;
   if (!task || !event) return;
   const steps = task.steps;
   if (steps.length && !state.details) {
@@ -1038,8 +1038,9 @@ let ticker = null;
 function showStatus() { if (!ticker) ticker = setInterval(updateStatus, 1000); updateStatus(); }
 function updateStatus() {
   const task = state.task;
-  if (!task || state.replaying) { $("status").hidden = true; return; }
+  if (!task || state.replaying) { $("status").hidden = true; $("send-stop").hidden = true; return; }
   $("status").hidden = false;
+  $("send-stop").hidden = false;
   const waiting = $("requests").childElementCount > 0;
   $("status-text").textContent = waiting ? "Waiting for your answer…" : `${task.activity}…`;
   const tokens = state.usage.completion ? ` · ↓ ${kTokens(state.usage.completion)}` : "";
@@ -1133,7 +1134,15 @@ async function setMode(mode) {
   try { await api("PUT", agentPath("/mode"), { mode }); if (state.info) { state.info.mode = mode; showAgentState(state.info); } }
   catch (err) { note(err.message, "bad"); }
 }
-async function stopTask() { if (state.agent) await api("POST", agentPath("/cancel")).catch(() => {}); }
+async function stopTask() {
+  if (!state.agent || !state.task) return;
+  state.task.activity = "Stopping";
+  $("send-stop").disabled = true;
+  updateStatus();
+  try { await api("POST", agentPath("/cancel")); }
+  catch (err) { alert(`Could not stop: ${err.message || err}`); }
+  finally { $("send-stop").disabled = false; }
+}
 async function undo() {
   if (!state.agent) return;
   try {
@@ -1334,6 +1343,7 @@ function wire() {
       }
     }
   });
+  $("send-stop").addEventListener("click", stopTask);
   $("composer").addEventListener("submit", (ev) => {
     ev.preventDefault();
     const text = box.value;
