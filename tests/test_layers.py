@@ -108,6 +108,7 @@ LAYERS: dict[str, int] = {
     # the Engine API over HTTP (crit serve) and its clients (crit attach, crit run)
     "server": APPS,
     "host": APPS,
+    "terminals": APPS,
     "api_client": APPS,
     # routing: command line; the only place that wires concrete pieces together
     "cli": ROUTING,

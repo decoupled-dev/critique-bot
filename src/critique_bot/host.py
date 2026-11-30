@@ -16,6 +16,10 @@ its context. The routes of ``crit serve`` are served per project:
     GET  /v1/projects/{name}/files/search?q= project files whose path matches (for @mentions)
     GET  /v1/projects/{name}/file?path=FILE  a file's text (read only, at most 1 MB)
     GET  /v1/projects/{name}/git             the project's git branch, status and diff (local git, read only)
+    GET  /v1/projects/{name}/terminals       the project's terminals; POST {"cols","rows"} opens one
+    GET  /v1/projects/{name}/terminals/{id}/stream?since=N   its output (server-sent events)
+    POST /v1/projects/{name}/terminals/{id}/input  {"data": "..."}   keys typed into it
+    POST /v1/projects/{name}/terminals/{id}/resize {"cols","rows"};  DELETE .../terminals/{id} ends it
     *    /v1/projects/{name}/<route>         a ``crit serve`` route (sessions, events, ...) on that project
 
 The API needs the bearer token (``Authorization: Bearer ...``). The page reads it from the
@@ -36,7 +40,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from critique_bot import __version__, log, model_api
+from critique_bot import __version__, log, model_api, terminals
 from critique_bot.config import BotConfig
 from critique_bot.server import (
     MAX_CONNECTIONS,
@@ -54,6 +58,7 @@ from critique_bot.server import (
 #: A project's folder name: what the page and the API call it.
 PROJECT_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 _PROJECT_ROUTE = re.compile(r"/v1/projects/(?P<project>[a-z0-9][a-z0-9._-]{0,63})(?P<rest>/.*)")
+_TERMINAL_ROUTE = re.compile(r"/terminals(?:/(?P<tid>[0-9a-f]{8})(?P<action>/stream|/input|/resize)?)?")
 #: The page's files, served from critique_bot/host_ui/ (a flat folder: a name, no path).
 _PAGE_FILE = re.compile(r"/(?P<name>[a-z0-9][a-z0-9_-]{0,40}\.(?:html|js|css|svg))")
 _PAGE_TYPES = {"html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8",
@@ -159,6 +164,7 @@ class HostServer:
         self.stopping = threading.Event()
         self.config = config
         self.projects = Projects(projects_root, config, self.stopping)
+        self.terminals = terminals.Terminals()
         self.token = token or secrets.token_urlsafe(32)
         self.host = host
         self.publish = publish
@@ -198,6 +204,7 @@ class HostServer:
         if self._thread is not None:
             self.httpd.shutdown()
         self.httpd.server_close()
+        self.terminals.close()
         self.projects.close()
         if self.publish:
             for path in (server_file(), token_file()):
@@ -215,6 +222,44 @@ class HostServer:
             "projects": str(self.projects.root), "kind": "host", "version": __version__,
             "started": datetime.now(timezone.utc).isoformat(timespec="seconds"), "token_file": str(token_file()),
         }, indent=2) + "\n")
+
+    def _terminal(self, project: str, method: str, tid: str | None, action: str | None,
+                  query: dict[str, list[str]], body: Any, handler: Any) -> Any:
+        if tid is None:
+            if method == "GET":
+                return {"terminals": self.terminals.list(project), "supported": terminals.SUPPORTED}
+            if method == "POST":
+                fields = _object(body)
+                try:
+                    made = self.terminals.create(project, self.projects.root / project,
+                                                 cols=fields.get("cols", 100), rows=fields.get("rows", 30))
+                except terminals.TerminalError as exc:
+                    raise HttpError(409, "conflict", str(exc)) from exc
+                return 201, made.info()
+            raise HttpError(405, "method_not_allowed", f"{method} is not allowed here")
+        if method == "DELETE" and action is None:
+            if not self.terminals.remove(project, tid):
+                raise HttpError(404, "not_found", "no such terminal")
+            return {"closed": True}
+        terminal = self.terminals.get(project, tid)
+        if terminal is None:
+            raise HttpError(404, "not_found", "no such terminal (it may have been closed)")
+        if action == "/stream" and method == "GET":
+            raw = (query.get("since") or ["0"])[0]
+            since = int(raw) if raw.isdigit() else 0
+            handler.stream_events(terminal.events(since, stop=self.stopping))
+            return None
+        fields = _object(body)
+        try:
+            if action == "/input" and method == "POST":
+                terminal.write(str(fields.get("data") or ""))
+                return {"ok": True}
+            if action == "/resize" and method == "POST":
+                terminal.resize(fields.get("cols", terminal.cols), fields.get("rows", terminal.rows))
+                return terminal.info()
+        except (terminals.TerminalError, OSError) as exc:
+            raise HttpError(409, "conflict", str(exc)) from exc
+        raise HttpError(405, "method_not_allowed", f"{method} is not allowed here")
 
     def _context_tokens(self) -> int | None:
         if self.config.local.num_ctx:
@@ -246,8 +291,13 @@ class HostServer:
             routes = self.projects.routes(match["project"])
             rest = match["rest"]
             if method == "GET" and rest in {"/files", "/files/search", "/file", "/git"}:
+                self.projects.routes(match["project"])  # 404 for a project that is not there
                 folder = self.projects.root / match["project"]
                 return _project_view(folder, rest, query)
+            found = _TERMINAL_ROUTE.fullmatch(rest)
+            if found:
+                self.projects.routes(match["project"])
+                return self._terminal(match["project"], method, found["tid"], found["action"], query, body, handler)
             if rest == "/health":
                 return {"ok": True, "project": match["project"], "sessions": len(routes.engine.list_live())}
             return routes.route(method, "/v1" + rest, query, body, handler)

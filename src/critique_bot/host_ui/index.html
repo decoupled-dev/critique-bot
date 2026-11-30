@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>crit</title>
+<link rel="stylesheet" href="/xterm.css">
 <link rel="stylesheet" href="/ui.css">
 </head>
 <body>
@@ -20,101 +21,123 @@
   </div>
 </div>
 
-<div id="app" class="app" hidden>
-  <!-- left: projects and agents -->
-  <aside class="side" id="side">
-    <div class="side-head">
+<div id="app" class="ide" hidden>
+  <!-- left: the project's files -->
+  <aside class="explorer" id="explorer">
+    <div class="explorer-head">
       <span class="brand">crit</span>
-      <button type="button" class="icon" id="theme" title="Theme (light, dark, system)" aria-label="theme">◐</button>
+      <span class="spacer"></span>
+      <button type="button" class="icon" id="theme" title="Theme" aria-label="theme">◐</button>
+      <button type="button" class="icon" id="help" title="Shortcuts (?)" aria-label="shortcuts">?</button>
     </div>
-    <label class="field-label" for="project">Project</label>
-    <div class="row">
+    <div class="row project-row">
       <select id="project" aria-label="project"></select>
       <button type="button" class="icon" id="add-project" title="New project" aria-label="new project">＋</button>
     </div>
-    <div class="side-agents-head">
-      <span class="field-label">Agents</span>
-      <button type="button" class="small primary" id="new-agent">New agent</button>
-    </div>
-    <input id="agent-filter" type="search" placeholder="Search agents" aria-label="search agents">
-    <ul id="agents" class="agents"></ul>
-    <div class="side-foot muted">
-      <button type="button" class="link" id="help">Shortcuts <kbd>?</kbd></button>
-    </div>
+    <section class="pane-section grow">
+      <header class="section-head">
+        <span>Files</span>
+        <span class="spacer"></span>
+        <button type="button" class="icon small-icon" id="tree-collapse" title="Collapse all" aria-label="collapse all">⊟</button>
+        <button type="button" class="icon small-icon" id="tree-refresh" title="Refresh" aria-label="refresh">↻</button>
+      </header>
+      <input id="tree-filter" type="search" placeholder="Go to file  (Ctrl+P)" aria-label="go to file">
+      <div id="tree-results" class="tree-results" hidden></div>
+      <ul id="tree" class="tree" role="tree"></ul>
+    </section>
+    <section class="pane-section" id="changes-section">
+      <header class="section-head clickable" id="changes-head">
+        <span>Changes</span> <span id="changes-count" class="count"></span>
+        <span class="spacer"></span><span id="branch" class="muted branch"></span>
+      </header>
+      <ul id="changes" class="changes-list"></ul>
+    </section>
   </aside>
+  <div class="splitter v" data-var="--left-w" data-side="left" aria-hidden="true"></div>
 
-  <!-- middle: the conversation -->
-  <main class="main">
-    <header class="chat-head" id="chat-head" hidden>
-      <div class="title">
-        <span id="agent-name" class="agent-name"></span>
-        <span id="agent-role" class="muted"></span>
+  <!-- center: open files and the terminal -->
+  <section class="center">
+    <nav class="file-tabs" id="file-tabs" role="tablist"></nav>
+    <div class="editor" id="editor">
+      <div class="welcome" id="welcome">
+        <div class="brand-big">crit</div>
+        <p class="muted">Open a file from the tree, ask an agent on the right, or open a terminal.</p>
+        <table class="keys">
+          <tr><td><kbd>Ctrl</kbd>+<kbd>P</kbd></td><td>go to a file</td></tr>
+          <tr><td><kbd>Ctrl</kbd>+<kbd>`</kbd></td><td>terminal</td></tr>
+          <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd></td><td>new agent</td></tr>
+          <tr><td><kbd>Ctrl</kbd>+<kbd>L</kbd></td><td>focus the chat</td></tr>
+        </table>
       </div>
+    </div>
+    <div class="splitter h" data-var="--term-h" aria-hidden="true" id="term-splitter" hidden></div>
+    <section class="terminal-panel" id="terminal-panel" hidden>
+      <header class="term-head">
+        <nav class="term-tabs" id="term-tabs"></nav>
+        <button type="button" class="icon small-icon" id="term-new" title="New terminal" aria-label="new terminal">＋</button>
+        <span class="spacer"></span>
+        <button type="button" class="icon small-icon" id="term-hide" title="Hide (Ctrl+`)" aria-label="hide terminal">⌄</button>
+      </header>
+      <div class="term-body" id="term-body"></div>
+    </section>
+  </section>
+  <div class="splitter v" data-var="--chat-w" data-side="right" aria-hidden="true"></div>
+
+  <!-- right: the agent -->
+  <section class="chat" id="chat">
+    <header class="chat-head">
+      <select id="agent-select" aria-label="agent"></select>
+      <button type="button" class="small primary" id="new-agent" title="New agent (Ctrl+K)">New</button>
+    </header>
+    <div class="chat-bar" id="chat-bar" hidden>
       <div class="modes" role="radiogroup" aria-label="permission mode" id="modes">
         <button type="button" data-mode="ask" title="Approve edits and commands">ask</button>
         <button type="button" data-mode="edits" title="Edits run; commands ask">edits</button>
         <button type="button" data-mode="auto" title="Everything runs">auto</button>
         <button type="button" data-mode="plan" title="Plan first, then approve">plan</button>
       </div>
-      <div class="head-actions">
-        <button type="button" class="small" id="undo" title="Restore the files the last task changed">Undo</button>
-        <button type="button" class="small" id="fork" title="Copy this agent's conversation into a new agent">Fork</button>
-        <button type="button" class="icon" id="toggle-panel" title="Side panel (Ctrl+B)" aria-label="side panel">▤</button>
-      </div>
-    </header>
-
+      <span class="spacer"></span>
+      <button type="button" class="icon small-icon" id="undo" title="Undo the last task's file changes">↶</button>
+      <button type="button" class="icon small-icon" id="fork" title="Fork this conversation into a new agent">⑂</button>
+    </div>
+    <details class="todo-strip" id="todo-strip" hidden>
+      <summary id="todo-summary">Plan</summary>
+      <ul class="todos" id="todos"></ul>
+    </details>
     <div id="empty" class="empty">
-      <div class="brand-big">crit</div>
-      <p>Pick a project and an agent, or start a new one.</p>
+      <p>Pick an agent above, or start one.</p>
       <button type="button" class="primary" id="empty-new">New agent</button>
     </div>
-
     <div id="conversation" class="conversation" hidden>
       <ol id="log" class="log" aria-live="polite"></ol>
     </div>
-
     <div id="status" class="status-line" hidden>
       <span class="spinner" aria-hidden="true">✻</span>
       <span id="status-text">Working…</span>
       <span id="status-meta" class="muted"></span>
     </div>
     <div id="requests" class="requests"></div>
-
     <form id="composer" class="composer" hidden>
       <div id="suggest" class="suggest" hidden role="listbox"></div>
-      <div id="queued" class="queued" hidden></div>
-      <textarea id="message" rows="1" placeholder="Message the agent  ·  / for commands  ·  @ to mention a file"
+      <textarea id="message" rows="1" placeholder="Ask the agent  ·  / commands  ·  @ files"
                 aria-label="message"></textarea>
       <div class="composer-foot">
-        <span class="muted hint" id="composer-hint">Enter to send · Shift+Enter new line · Esc to stop · Shift+Tab mode</span>
-        <button type="submit" class="primary" id="send">Send</button>
+        <span class="muted hint">Enter send · Shift+Enter line · Esc stop · Shift+Tab mode</span>
+        <button type="submit" class="primary small" id="send">Send</button>
       </div>
     </form>
+  </section>
 
-    <footer class="statusbar" id="statusbar">
-      <span id="conn" class="conn">connecting…</span>
-      <span id="sb-model" class="muted"></span>
-      <span class="meter" id="meter" title="context used" hidden><span id="meter-fill"></span></span>
-      <span id="sb-context" class="muted"></span>
-      <span id="sb-tokens" class="muted"></span>
-    </footer>
-  </main>
-
-  <!-- right: todos, files, changes -->
-  <aside class="panel" id="panel" hidden>
-    <nav class="tabs" role="tablist">
-      <button type="button" role="tab" data-tab="todos" class="on">Todos</button>
-      <button type="button" role="tab" data-tab="files">Files</button>
-      <button type="button" role="tab" data-tab="changes">Changes</button>
-    </nav>
-    <section id="tab-todos" class="tab"></section>
-    <section id="tab-files" class="tab" hidden>
-      <div id="crumbs" class="crumbs"></div>
-      <ul id="tree" class="tree"></ul>
-      <div id="viewer" class="viewer" hidden></div>
-    </section>
-    <section id="tab-changes" class="tab" hidden></section>
-  </aside>
+  <footer class="statusbar" id="statusbar">
+    <span id="conn" class="conn">connecting…</span>
+    <span id="sb-branch" class="muted"></span>
+    <span class="spacer"></span>
+    <span id="sb-model" class="muted"></span>
+    <span class="meter" id="meter" title="context used" hidden><span id="meter-fill"></span></span>
+    <span id="sb-context" class="muted"></span>
+    <span id="sb-tokens" class="muted"></span>
+    <button type="button" class="link" id="sb-terminal" title="Terminal (Ctrl+`)">▣ Terminal</button>
+  </footer>
 </div>
 
 <dialog id="agent-dialog">
@@ -132,8 +155,8 @@
     </label>
     <label>First task <textarea id="agent-task" rows="4" placeholder="optional: what should it do?"></textarea></label>
     <div class="dialog-actions">
-      <button type="button" value="cancel" id="agent-cancel">Cancel</button>
-      <button type="submit" class="primary" value="ok">Create</button>
+      <button type="button" id="agent-cancel">Cancel</button>
+      <button type="submit" class="primary">Create</button>
     </div>
   </form>
 </dialog>
@@ -143,7 +166,7 @@
     <h2>New project</h2>
     <label>Name <input id="project-name" placeholder="my-app" pattern="[a-z0-9][a-z0-9._-]{0,63}" required></label>
     <p class="muted">Lowercase letters, digits, <code>.</code> <code>_</code> <code>-</code>. It becomes the folder
-      <code>/work/projects/&lt;name&gt;</code>; copy code in with <code>docker cp</code>.</p>
+      <code>/work/projects/&lt;name&gt;</code>. Copy code in with <code>docker cp</code>, or create it in the terminal.</p>
     <div class="dialog-actions">
       <button type="button" id="project-cancel">Cancel</button>
       <button type="submit" class="primary">Create</button>
@@ -155,22 +178,25 @@
   <div class="dialog-form">
     <h2>Shortcuts</h2>
     <table class="keys">
-      <tr><td><kbd>Enter</kbd></td><td>send (queued while the agent works)</td></tr>
-      <tr><td><kbd>Shift</kbd>+<kbd>Enter</kbd></td><td>new line</td></tr>
-      <tr><td><kbd>Esc</kbd></td><td>stop the running task</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>P</kbd></td><td>go to a file</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>`</kbd></td><td>show or hide the terminal</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd></td><td>new agent</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>L</kbd></td><td>focus the message box</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>W</kbd></td><td>close the open file tab (outside the terminal)</td></tr>
+      <tr><td><kbd>Enter</kbd> / <kbd>Shift</kbd>+<kbd>Enter</kbd></td><td>send (queued while the agent works) / new line</td></tr>
+      <tr><td><kbd>Esc</kbd></td><td>stop the agent's running task</td></tr>
       <tr><td><kbd>Shift</kbd>+<kbd>Tab</kbd></td><td>next permission mode</td></tr>
       <tr><td><kbd>↑</kbd> / <kbd>↓</kbd></td><td>earlier messages (in an empty box)</td></tr>
-      <tr><td><kbd>Ctrl</kbd>+<kbd>O</kbd></td><td>show or hide tool details</td></tr>
-      <tr><td><kbd>Ctrl</kbd>+<kbd>B</kbd></td><td>side panel</td></tr>
-      <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd></td><td>new agent</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>O</kbd></td><td>show or hide the agent's tool steps</td></tr>
       <tr><td><kbd>Y</kbd> <kbd>A</kbd> <kbd>N</kbd></td><td>answer an approval: yes, always, no</td></tr>
-      <tr><td><kbd>/</kbd></td><td>commands: /mode, /plan, /auto, /undo, /stop, /fork, /clear, /files, /changes, /help</td></tr>
-      <tr><td><kbd>@</kbd></td><td>mention a project file</td></tr>
+      <tr><td><kbd>/</kbd> <kbd>@</kbd></td><td>commands, file mentions in the message box</td></tr>
     </table>
     <div class="dialog-actions"><button type="button" class="primary" id="help-close">Close</button></div>
   </div>
 </dialog>
 
+<script src="/xterm.js"></script>
+<script src="/addon-fit.js"></script>
 <script src="/md.js"></script>
 <script src="/ui.js"></script>
 </body>

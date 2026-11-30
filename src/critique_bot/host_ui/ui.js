@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// The crit host page: projects, agents, and a conversation that reads like crit's terminal.
-// Model and tool text is shown with textContent (md.js builds nodes), never as HTML.
+// The crit host page: a project's files (tree, viewer), terminals, and its agents.
+// Model, tool and file text is shown with textContent (md.js builds nodes), never as HTML.
 "use strict";
 
 const { render: renderMarkdown, codeView, copyButton, el: mk } = window.CritMD;
@@ -8,16 +8,15 @@ const $ = (id) => document.getElementById(id);
 const MODES = ["ask", "edits", "auto", "plan"];
 const SLASH = [
   ["/mode", "ask | edits | auto | plan", "set the permission mode"],
-  ["/plan", "", "plan first, then approve (mode plan)"],
-  ["/auto", "", "let edits and commands run (mode auto)"],
-  ["/ask", "", "approve edits and commands (mode ask)"],
+  ["/plan", "", "plan first, then approve"],
+  ["/auto", "", "let edits and commands run"],
+  ["/ask", "", "approve edits and commands"],
   ["/undo", "", "restore the files the last task changed"],
   ["/stop", "", "stop the running task"],
   ["/fork", "", "copy this conversation into a new agent"],
   ["/clear", "", "clear the view (the session keeps its history)"],
-  ["/details", "", "show or hide tool details (Ctrl+O)"],
-  ["/files", "", "open the file browser"],
-  ["/changes", "", "open the project's changes"],
+  ["/details", "", "show or hide tool steps (Ctrl+O)"],
+  ["/terminal", "", "open a terminal"],
   ["/new", "", "a new agent"],
   ["/help", "", "the shortcuts"],
 ];
@@ -26,8 +25,12 @@ const state = {
   token: "", link: {}, health: {}, project: "", agent: "", info: null, stream: null,
   seen: new Set(), answered: new Set(), lastSeq: 0, details: localStorage.getItem("crit-details") === "1",
   task: null, todos: [], history: JSON.parse(localStorage.getItem("crit-history") || "[]"), historyAt: -1,
-  usage: { prompt: 0, completion: 0, lastPrompt: 0 }, agents: [], panelTab: "todos", filesPath: "",
-  suggest: { items: [], index: 0, kind: "", start: 0 }, replaying: false,
+  usage: { prompt: 0, completion: 0, lastPrompt: 0 }, agents: [], replaying: false,
+  suggest: { items: [], index: 0, kind: "", start: 0 },
+  // files
+  dirs: new Map(), open: new Set(), git: new Map(), gitDiff: "", branch: "", tabs: [], activeTab: "", selected: "",
+  // terminals
+  terms: new Map(), activeTerm: "",
 };
 
 // ------------------------------------------------------------------ helpers
@@ -37,6 +40,7 @@ function el(tag, attrs, ...children) {
   for (const [key, value] of Object.entries(attrs || {})) {
     if (value === undefined || value === null || value === false) continue;
     if (key === "class") node.className = value;
+    else if (key === "style") node.setAttribute("style", value);
     else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
     else node.setAttribute(key, value === true ? "" : value);
   }
@@ -46,10 +50,11 @@ function el(tag, attrs, ...children) {
   }
   return node;
 }
-
 const short = (text, n) => { const s = String(text || "").replace(/\s+/g, " ").trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const kTokens = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n || 0));
+const baseName = (path) => String(path).split("/").pop();
+function elapsed(ms) { const s = Math.floor(ms / 1000); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`; }
 function ago(iso) {
   const t = Date.parse(iso || "");
   if (!t) return "";
@@ -59,9 +64,10 @@ function ago(iso) {
   if (s < 86400) return `${Math.floor(s / 3600)}h`;
   return `${Math.floor(s / 86400)}d`;
 }
-function elapsed(ms) {
-  const s = Math.floor(ms / 1000);
-  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+function sizeText(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 // ------------------------------------------------------------------ the token and the API
@@ -69,18 +75,18 @@ function elapsed(ms) {
 function takeToken() {
   const params = new URLSearchParams(location.hash.slice(1));
   if (params.get("token")) sessionStorage.setItem("crit-token", params.get("token"));
-  state.link = { project: params.get("project") || "", agent: params.get("agent") || "" };
+  state.link = { project: params.get("project") || "", agent: params.get("agent") || "", file: params.get("file") || "" };
   state.token = sessionStorage.getItem("crit-token") || "";
-  linkTo(state.link.project, state.link.agent);  // the token leaves the address bar
+  linkTo();
 }
-
-function linkTo(project, agent) {
+function linkTo() {
   const keep = new URLSearchParams();
+  const project = state.project || state.link.project;
   if (project) keep.set("project", project);
-  if (agent) keep.set("agent", agent);
+  if (state.agent) keep.set("agent", state.agent);
+  if (state.activeTab && state.activeTab.startsWith("file:")) keep.set("file", state.activeTab.slice(5));
   history.replaceState(null, "", location.pathname + (keep.toString() ? `#${keep}` : ""));
 }
-
 async function api(method, path, body) {
   const response = await fetch(path, {
     method,
@@ -95,20 +101,39 @@ async function api(method, path, body) {
 const projectPath = (rest) => `/v1/projects/${encodeURIComponent(state.project)}${rest}`;
 const agentPath = (rest) => projectPath(`/sessions/${state.agent}${rest}`);
 
-function showLogin(message) {
-  $("app").hidden = true;
-  $("login").hidden = false;
-  $("login-error").textContent = message || "";
+// Server-sent events over fetch (the API needs the Authorization header, which EventSource cannot send).
+async function streamEvents(path, signal, onEvent) {
+  const response = await fetch(path, { headers: { Authorization: `Bearer ${state.token}` }, signal });
+  if (response.status === 401) { showLogin("The token was not accepted."); throw new Error("unauthorized"); }
+  if (!response.ok || !response.body) { const err = new Error(`HTTP ${response.status}`); err.status = response.status; throw err; }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buffer += decoder.decode(value, { stream: true });
+    let cut;
+    while ((cut = buffer.indexOf("\n\n")) >= 0) {
+      const frame = buffer.slice(0, cut);
+      buffer = buffer.slice(cut + 2);
+      const data = frame.split("\n").filter((l) => l.startsWith("data: ")).map((l) => l.slice(6)).join("\n");
+      if (data) { try { onEvent(JSON.parse(data)); } catch (err) { console.warn(err); } }
+    }
+  }
 }
+
+function showLogin(message) { $("app").hidden = true; $("login").hidden = false; $("login-error").textContent = message || ""; }
 function setConn(text, kind) { $("conn").textContent = text; $("conn").className = `conn ${kind || ""}`; }
 
-// ------------------------------------------------------------------ theme
+// ------------------------------------------------------------------ theme and panes
 
 function applyTheme() {
   const theme = localStorage.getItem("crit-theme") || "system";
   if (theme === "system") document.documentElement.removeAttribute("data-theme");
   else document.documentElement.setAttribute("data-theme", theme);
-  $("theme").title = `Theme: ${theme} (click to change)`;
+  $("theme").title = `Theme: ${theme}`;
+  for (const t of state.terms.values()) t.term.options.theme = termTheme();
 }
 function cycleTheme() {
   const order = ["system", "light", "dark"];
@@ -116,16 +141,48 @@ function cycleTheme() {
   localStorage.setItem("crit-theme", order[(order.indexOf(now) + 1) % order.length]);
   applyTheme();
 }
+function restorePanes() {
+  for (const name of ["--left-w", "--chat-w", "--term-h"]) {
+    const saved = localStorage.getItem(`crit${name}`);
+    if (saved) document.documentElement.style.setProperty(name, saved);
+  }
+}
+function wireSplitters() {
+  for (const bar of document.querySelectorAll(".splitter")) {
+    bar.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault();
+      bar.setPointerCapture(ev.pointerId);
+      bar.classList.add("dragging");
+      const name = bar.dataset.var;
+      const move = (e) => {
+        let value;
+        if (name === "--left-w") value = Math.max(180, Math.min(560, e.clientX));
+        else if (name === "--chat-w") value = Math.max(300, Math.min(window.innerWidth - 420, window.innerWidth - e.clientX));
+        else value = Math.max(90, Math.min(window.innerHeight - 160, window.innerHeight - e.clientY - 24));
+        document.documentElement.style.setProperty(name, `${value}px`);
+        fitTerminals();
+      };
+      const up = () => {
+        bar.classList.remove("dragging");
+        bar.removeEventListener("pointermove", move);
+        localStorage.setItem(`crit${name}`, getComputedStyle(document.documentElement).getPropertyValue(name).trim());
+      };
+      bar.addEventListener("pointermove", move);
+      bar.addEventListener("pointerup", up, { once: true });
+    });
+  }
+}
 
-// ------------------------------------------------------------------ projects and agents
+// ------------------------------------------------------------------ projects
 
 async function loadProjects() {
   const data = await api("GET", "/v1/projects");
   const select = $("project");
+  const current = state.project;
   select.replaceChildren(...data.projects.map((p) => el("option", { value: p.name },
     p.agents_waiting ? `${p.name}  · needs you` : p.name)));
-  if (!data.projects.length) select.append(el("option", { value: "" }, "(no projects yet)"));
-  if (state.project) select.value = state.project;
+  if (!data.projects.length) select.append(el("option", { value: "" }, "(no projects yet: add one)"));
+  if (current) select.value = current;
   return data.projects;
 }
 
@@ -135,38 +192,457 @@ async function selectProject(name) {
   $("project").value = name;
   localStorage.setItem("crit-project", name);
   closeAgent();
-  linkTo(name, "");
-  state.filesPath = "";
-  await loadAgents();
-  refreshPanel();
+  for (const t of [...state.terms.keys()]) detachTerminal(t);
+  showTerminalPanel(false);
+  state.dirs.clear();
+  state.open = new Set(JSON.parse(localStorage.getItem(`crit-open:${name}`) || "[]"));
+  state.tabs = [];
+  state.activeTab = "";
+  drawTabs();
+  showWelcome();
+  linkTo();
+  await Promise.all([loadTree(), loadGit(), loadAgents(), loadTerminals()]);
 }
 
-function dotKind(row) {
-  if (row.pending && row.pending.length) return "waiting";
-  if (row.state === "running") return "running";
-  if (row.live) return "idle";
+// ------------------------------------------------------------------ the file tree
+
+const EXT_ICON = {
+  py: ["py", "#3572A5"], js: ["js", "#c9a400"], mjs: ["js", "#c9a400"], ts: ["ts", "#3178c6"], tsx: ["tsx", "#3178c6"], jsx: ["jsx", "#c9a400"],
+  java: ["J", "#b07219"], kt: ["K", "#7f52ff"], kts: ["K", "#7f52ff"], c: ["C", "#555"], h: ["h", "#888"], cpp: ["C+", "#f34b7d"],
+  cc: ["C+", "#f34b7d"], hpp: ["h+", "#f34b7d"], go: ["go", "#00add8"], rs: ["rs", "#dea584"], rb: ["rb", "#701516"], sh: ["$", "#89e051"],
+  md: ["md", "#5c6bc0"], json: ["{}", "#cb8a00"], yml: ["y", "#cb171e"], yaml: ["y", "#cb171e"], toml: ["t", "#9c4221"], xml: ["<>", "#0060ac"],
+  html: ["<>", "#e34c26"], css: ["#", "#563d7c"], gradle: ["G", "#02303a"], bp: ["bp", "#3ddc84"], mk: ["mk", "#427819"], aidl: ["ai", "#3ddc84"],
+  txt: ["≡", "#888"], png: ["▣", "#888"], jpg: ["▣", "#888"], svg: ["▣", "#888"],
+};
+function fileIcon(name) {
+  const lower = name.toLowerCase();
+  if (lower === "dockerfile") return ["D", "#384d54"];
+  if (lower === "makefile") return ["mk", "#427819"];
+  const ext = lower.includes(".") ? lower.split(".").pop() : "";
+  return EXT_ICON[ext] || ["·", "var(--muted)"];
+}
+
+async function loadDir(path) {
+  const data = await api("GET", projectPath(`/files?path=${encodeURIComponent(path)}`));
+  state.dirs.set(path, data.entries);
+  return data.entries;
+}
+
+async function loadTree() {
+  if (!state.project) return;
+  const project = state.project;
+  const fresh = new Map();
+  try {
+    const top = await api("GET", projectPath("/files?path="));
+    fresh.set("", top.entries);
+    for (const dir of [...state.open].sort()) {
+      try { fresh.set(dir, (await api("GET", projectPath(`/files?path=${encodeURIComponent(dir)}`))).entries); }
+      catch (err) { state.open.delete(dir); }
+    }
+  } catch (err) {
+    $("tree").replaceChildren(el("li", { class: "muted", style: "padding: 4px 12px" }, err.message));
+    return;
+  }
+  if (project !== state.project) return;
+  state.dirs = fresh;
+  drawTree();
+}
+
+function gitCodeUnder(path, isDir) {
+  if (!isDir) return state.git.get(path) || "";
+  for (const [file, code] of state.git) if (file.startsWith(`${path}/`)) return code === "D" ? "M" : code;
   return "";
 }
+
+function drawTree() {
+  const rows = [];
+  const walk = (dir, depth) => {
+    for (const entry of state.dirs.get(dir) || []) {
+      const full = dir ? `${dir}/${entry.name}` : entry.name;
+      const isDir = entry.type === "dir";
+      const open = isDir && state.open.has(full);
+      const git = gitCodeUnder(full, isDir);
+      const [label, color] = isDir ? ["", ""] : fileIcon(entry.name);
+      rows.push(el("li", { role: "treeitem", "aria-expanded": isDir ? String(open) : undefined },
+        el("button", { type: "button", class: `node git-${git || "none"}${state.selected === full ? " selected" : ""}`,
+          style: `--depth: ${depth}`, title: isDir ? full : `${full} · ${sizeText(entry.size)}`,
+          onclick: () => (isDir ? toggleDir(full) : openFile(full)) },
+          el("span", { class: "chev" }, isDir ? (open ? "▾" : "▸") : ""),
+          isDir ? el("span", { class: "icon-file icon-dir" }, open ? "▿" : "▹")
+            : el("span", { class: "icon-file", style: `color: ${color}` }, label),
+          el("span", { class: "name" }, entry.name),
+          git ? el("span", { class: "badge-git" }, git) : null)));
+      if (open) walk(full, depth + 1);
+    }
+  };
+  walk("", 0);
+  $("tree").replaceChildren(...rows);
+  if (!rows.length) $("tree").replaceChildren(el("li", { class: "muted", style: "padding: 4px 12px" },
+    "Empty. Copy code in with docker cp, or create files in the terminal."));
+}
+
+async function toggleDir(path) {
+  if (state.open.has(path)) state.open.delete(path);
+  else {
+    state.open.add(path);
+    if (!state.dirs.has(path)) { try { await loadDir(path); } catch (err) { state.open.delete(path); } }
+  }
+  localStorage.setItem(`crit-open:${state.project}`, JSON.stringify([...state.open]));
+  drawTree();
+}
+
+async function revealFile(path) {
+  const parts = path.split("/");
+  for (let i = 1; i < parts.length; i += 1) {
+    const dir = parts.slice(0, i).join("/");
+    state.open.add(dir);
+    if (!state.dirs.has(dir)) { try { await loadDir(dir); } catch (err) { break; } }
+  }
+  state.selected = path;
+  drawTree();
+}
+
+// Go to file: Ctrl+P or the box above the tree.
+let findTimer = null;
+function findFiles() {
+  const q = $("tree-filter").value.trim();
+  clearTimeout(findTimer);
+  if (!q) { $("tree-results").hidden = true; return; }
+  findTimer = setTimeout(async () => {
+    try {
+      const data = await api("GET", projectPath(`/files/search?q=${encodeURIComponent(q)}`));
+      const box = $("tree-results");
+      box.hidden = false;
+      box.replaceChildren(...data.files.slice(0, 30).map((path, i) => {
+        const cut = path.lastIndexOf("/");
+        return el("button", { type: "button", class: i === 0 ? "on" : "", onclick: () => { openFile(path); clearFind(); } },
+          baseName(path), cut > 0 ? el("span", { class: "dir" }, `  ${path.slice(0, cut)}`) : null);
+      }));
+      if (!data.files.length) box.replaceChildren(el("div", { class: "muted", style: "padding: 4px 8px" }, "No file matches."));
+    } catch (err) { $("tree-results").hidden = true; }
+  }, 120);
+}
+function clearFind() { $("tree-filter").value = ""; $("tree-results").hidden = true; }
+
+// ------------------------------------------------------------------ git: changes
+
+async function loadGit() {
+  if (!state.project) return;
+  try {
+    const data = await api("GET", projectPath("/git"));
+    state.git.clear();
+    if (!data.repo) {
+      $("changes-section").hidden = true;
+      $("sb-branch").textContent = "";
+      state.gitDiff = "";
+    } else {
+      $("changes-section").hidden = false;
+      state.branch = data.branch || "";
+      state.gitDiff = data.diff || "";
+      for (const row of data.status) {
+        const code = row.code.includes("?") ? "U" : row.code.trim().slice(0, 1) || "M";
+        state.git.set(row.path.split(" -> ").pop(), code);
+      }
+      $("branch").textContent = state.branch;
+      $("sb-branch").textContent = state.branch ? `⎇ ${state.branch}` : "";
+    }
+    drawChanges();
+    drawTree();
+  } catch (err) { /* the tree still works */ }
+}
+
+function drawChanges() {
+  const rows = [...state.git.entries()];
+  $("changes-count").textContent = rows.length ? String(rows.length) : "";
+  $("changes").replaceChildren(...rows.slice(0, 400).map(([path, code]) => el("li", {},
+    el("button", { type: "button", title: path, onclick: () => openDiff(path) },
+      el("span", { class: `code git-${code}` }, code), el("span", { class: `git-${code}` }, baseName(path)),
+      el("span", { class: "muted" }, path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "")))));
+  if (!rows.length) $("changes").replaceChildren(el("li", { class: "muted", style: "padding: 2px 10px" }, "No changes."));
+}
+
+function fileDiff(path) {
+  const parts = state.gitDiff.split(/(?=^diff --git )/m);
+  return parts.filter((part) => part.startsWith("diff --git ") && (part.includes(` b/${path}\n`) || part.includes(` a/${path} `))).join("");
+}
+
+// ------------------------------------------------------------------ the editor: file tabs
+
+let welcomeCache = null;
+function showWelcome() { if (welcomeCache) $("editor").replaceChildren(welcomeCache); }
+
+function drawTabs() {
+  $("file-tabs").replaceChildren(...state.tabs.map((tab) => el("div", {
+    class: `tab${tab.id === state.activeTab ? " on" : ""}`, role: "tab", title: tab.path,
+    onclick: () => activateTab(tab.id), onauxclick: (ev) => { if (ev.button === 1) closeTab(tab.id); } },
+  tab.kind === "diff" ? "± " : "", baseName(tab.path),
+  el("button", { type: "button", class: "x", "aria-label": "close", onclick: (ev) => { ev.stopPropagation(); closeTab(tab.id); } }, "×"))));
+}
+
+function openFile(path, line) {
+  const id = `file:${path}`;
+  if (!state.tabs.some((t) => t.id === id)) state.tabs.push({ id, kind: "file", path, line });
+  else if (line) state.tabs.find((t) => t.id === id).line = line;
+  activateTab(id);
+  revealFile(path);
+}
+function openDiff(path) {
+  const id = `diff:${path}`;
+  if (!state.tabs.some((t) => t.id === id)) state.tabs.push({ id, kind: "diff", path });
+  activateTab(id);
+}
+function closeTab(id) {
+  const index = state.tabs.findIndex((t) => t.id === id);
+  if (index < 0) return;
+  state.tabs.splice(index, 1);
+  if (state.activeTab === id) {
+    const next = state.tabs[Math.min(index, state.tabs.length - 1)];
+    state.activeTab = "";
+    if (next) activateTab(next.id); else { drawTabs(); showWelcome(); linkTo(); }
+  } else drawTabs();
+}
+
+async function activateTab(id) {
+  const tab = state.tabs.find((t) => t.id === id);
+  if (!tab) return;
+  const editor = $("editor");
+  const previous = state.tabs.find((t) => t.id === state.activeTab);
+  if (previous && previous.id !== id) previous.scroll = editor.scrollTop;
+  state.activeTab = id;
+  drawTabs();
+  linkTo();
+  if (tab.kind === "diff") { drawDiffTab(tab); return; }
+  try {
+    const data = await api("GET", projectPath(`/file?path=${encodeURIComponent(tab.path)}`));
+    if (state.activeTab !== id) return;
+    drawFileTab(tab, data);
+  } catch (err) {
+    editor.replaceChildren(el("div", { class: "error", style: "padding: 16px" }, err.message));
+  }
+}
+
+function fileBar(tab, extra) {
+  const parts = tab.path.split("/");
+  return el("div", { class: "file-bar" },
+    el("span", { class: "crumb" }, parts.length > 1 ? `${parts.slice(0, -1).join(" / ")} / ` : "", el("b", {}, parts.at(-1))),
+    el("span", { class: "spacer" }),
+    extra || null,
+    el("button", { type: "button", class: "small", title: "Mention this file in the message box", onclick: () => insertMention(tab.path) }, "@ Ask agent"),
+    copyButton(() => tab.path),
+    el("button", { type: "button", class: "small", title: "Reload", onclick: () => activateTab(tab.id) }, "↻"));
+}
+
+function drawFileTab(tab, data) {
+  const editor = $("editor");
+  const view = el("div", { class: "file-view" });
+  const git = state.git.get(tab.path);
+  const diffButton = git && git !== "U" ? el("button", { type: "button", class: "small", onclick: () => openDiff(tab.path) }, "± Diff") : null;
+  view.append(fileBar(tab, diffButton));
+  if (data.binary) {
+    view.append(el("p", { class: "muted", style: "padding: 16px" }, `A binary file (${sizeText(data.size)}); it is not shown.`));
+  } else {
+    const code = codeView(data.text, tab.path, { numbered: true, maxLines: 20000 });
+    code.addEventListener("click", (ev) => {
+      const ln = ev.target.closest(".ln");
+      if (!ln) return;
+      const line = Number(ln.textContent);
+      code.querySelectorAll(".line.hl").forEach((n) => n.classList.remove("hl"));
+      ln.parentElement.classList.add("hl");
+      tab.line = line;
+      insertMention(`${tab.path}:${line}`);
+    });
+    view.append(code);
+    if (data.truncated) view.append(el("p", { class: "muted", style: "padding: 8px 16px" }, "Shown up to 1 MB."));
+  }
+  const keep = editor.scrollTop;
+  editor.replaceChildren(view);
+  if (tab.line) {
+    const row = view.querySelectorAll("pre.code .line")[tab.line - 1];
+    if (row) { row.classList.add("hl"); if (!tab.shown) row.scrollIntoView({ block: "center" }); }
+    if (tab.shown) editor.scrollTop = keep;
+  } else editor.scrollTop = tab.shown ? keep : (tab.scroll || 0);
+  tab.shown = true;
+}
+
+function drawDiffTab(tab) {
+  const editor = $("editor");
+  const diff = fileDiff(tab.path);
+  const view = el("div", { class: "file-view" }, fileBar(tab, el("button", { type: "button", class: "small", onclick: () => openFile(tab.path) }, "Open file")));
+  if (diff) view.append(codeView(diff, "diff", { numbered: false, maxLines: 20000 }));
+  else view.append(el("p", { class: "muted", style: "padding: 16px" },
+    state.git.get(tab.path) === "U" ? "A new file that git does not track yet." : "No diff for this file."));
+  editor.replaceChildren(view);
+}
+
+function insertMention(ref) {
+  const box = $("message");
+  if ($("composer").hidden) {
+    openAgentDialog();
+    $("agent-task").value += `${$("agent-task").value ? " " : ""}@${ref} `;
+    return;
+  }
+  box.value = `${box.value}${box.value && !box.value.endsWith(" ") ? " " : ""}@${ref} `;
+  box.focus();
+  autosize();
+}
+
+// ------------------------------------------------------------------ terminals
+
+function termTheme() {
+  const css = getComputedStyle(document.documentElement);
+  return { background: css.getPropertyValue("--term-bg").trim() || "#1d1c1a", foreground: css.getPropertyValue("--term-fg").trim() || "#e8e6e1",
+    cursor: css.getPropertyValue("--accent").trim() || "#e08a5f", selectionBackground: "rgba(224,138,95,.35)" };
+}
+
+async function loadTerminals() {
+  if (!state.project) return;
+  try {
+    const data = await api("GET", projectPath("/terminals"));
+    if (!data.supported) { $("sb-terminal").hidden = true; return; }
+    for (const info of data.terminals.filter((t) => t.alive)) attachTerminal(info, false);
+    if (state.terms.size) showTerminalPanel(localStorage.getItem("crit-terminal") === "1");
+    drawTermTabs();
+  } catch (err) { /* no terminals */ }
+}
+
+function showTerminalPanel(show) {
+  $("terminal-panel").hidden = !show;
+  $("term-splitter").hidden = !show;
+  localStorage.setItem("crit-terminal", show ? "1" : "0");
+  if (show) setTimeout(fitTerminals, 0);
+}
+
+async function newTerminal() {
+  if (!state.project) return;
+  showTerminalPanel(true);
+  try {
+    const info = await api("POST", projectPath("/terminals"), { cols: 100, rows: 30 });
+    attachTerminal(info, true);
+  } catch (err) { alert(`Terminal: ${err.message}`); }
+}
+
+function attachTerminal(info, focus) {
+  if (state.terms.has(info.id)) return;
+  const box = el("div", { class: "term" });
+  $("term-body").append(box);
+  const term = new window.Terminal({ fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--mono"),
+    fontSize: 13, cursorBlink: true, scrollback: 5000, theme: termTheme() });
+  const fit = new window.FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open(box);
+  const used = new Set([...state.terms.values()].map((t) => t.name));
+  let number = 1;
+  while (used.has(String(number))) number += 1;
+  const entry = { id: info.id, term, fit, box, controller: new AbortController(), seq: 0, alive: true,
+    name: String(number), sending: Promise.resolve(), pending: "" };
+  state.terms.set(info.id, entry);
+  // Keys go out in order; a burst (a paste, a held key) goes as one request.
+  term.onData((data) => {
+    entry.pending += data;
+    entry.sending = entry.sending.then(async () => {
+      if (!entry.pending) return;
+      const chunk = entry.pending;
+      entry.pending = "";
+      try { await api("POST", projectPath(`/terminals/${entry.id}/input`), { data: chunk }); } catch (err) { /* ended */ }
+    });
+  });
+  term.onResize(({ cols, rows }) => { api("POST", projectPath(`/terminals/${entry.id}/resize`), { cols, rows }).catch(() => {}); });
+  const follow = async () => {
+    while (entry.alive && !entry.controller.signal.aborted) {
+      try {
+        await streamEvents(projectPath(`/terminals/${entry.id}/stream?since=${entry.seq}`), entry.controller.signal, (event) => {
+          entry.seq = Math.max(entry.seq, Number(event.seq || 0));
+          if (event.type === "output") term.write(event.data || "");
+          else if (event.type === "exit") {
+            entry.alive = false;
+            term.write(`\r\n\x1b[2m[the shell ended${event.code != null ? ` with code ${event.code}` : ""}]\x1b[0m\r\n`);
+            drawTermTabs();
+          }
+        });
+      } catch (err) {
+        if (entry.controller.signal.aborted || err.status === 404) { entry.alive = false; drawTermTabs(); return; }
+      }
+      if (entry.alive) await new Promise((r) => setTimeout(r, 1000));
+    }
+  };
+  follow();
+  activateTerminal(info.id, focus);
+}
+
+function activateTerminal(id, focus) {
+  state.activeTerm = id;
+  for (const entry of state.terms.values()) entry.box.hidden = entry.id !== id;
+  drawTermTabs();
+  if (focus) showTerminalPanel(true);
+  const entry = state.terms.get(id);
+  setTimeout(() => { fitTerminals(); if (focus && entry) entry.term.focus(); }, 0);
+}
+
+function drawTermTabs() {
+  $("term-tabs").replaceChildren(...[...state.terms.values()].map((entry) => el("button", {
+    type: "button", class: `ttab${entry.id === state.activeTerm ? " on" : ""}${entry.alive ? "" : " dead"}`,
+    onclick: () => activateTerminal(entry.id, true) },
+  `▣ shell ${entry.name}`,
+  el("span", { class: "x", title: "Close", onclick: (ev) => { ev.stopPropagation(); closeTerminal(entry.id); } }, "×"))));
+  $("sb-terminal").textContent = state.terms.size ? `▣ Terminal (${state.terms.size})` : "▣ Terminal";
+}
+
+function detachTerminal(id) {
+  const entry = state.terms.get(id);
+  if (!entry) return;
+  entry.controller.abort();
+  entry.term.dispose();
+  entry.box.remove();
+  state.terms.delete(id);
+  if (state.activeTerm === id) state.activeTerm = "";
+  drawTermTabs();
+}
+
+async function closeTerminal(id) {
+  await api("DELETE", projectPath(`/terminals/${id}`)).catch(() => {});
+  detachTerminal(id);
+  const next = [...state.terms.keys()].pop();
+  if (next) activateTerminal(next, true); else showTerminalPanel(false);
+}
+
+function fitTerminals() {
+  const entry = state.terms.get(state.activeTerm);
+  if (entry && !$("terminal-panel").hidden) { try { entry.fit.fit(); } catch (err) { /* not laid out yet */ } }
+}
+
+function toggleTerminal() {
+  if (!$("terminal-panel").hidden) { showTerminalPanel(false); return; }
+  if (!state.terms.size) newTerminal();
+  else activateTerminal(state.activeTerm || [...state.terms.keys()][0], true);
+}
+
+// ------------------------------------------------------------------ agents
 
 async function loadAgents() {
   if (!state.project) return;
   const data = await api("GET", projectPath("/sessions"));
   state.agents = data.sessions.filter((row) => row.live || row.turns);
-  drawAgents();
+  drawAgentSelect();
   const current = state.agents.find((row) => row.id === state.agent);
   if (current) showAgentState(current);
 }
 
-function drawAgents() {
-  const filter = $("agent-filter").value.trim().toLowerCase();
-  const rows = state.agents.filter((row) => !filter || (row.title || row.id).toLowerCase().includes(filter));
-  $("agents").replaceChildren(...rows.map((row) => el("li", {},
-    el("button", { type: "button", "aria-current": row.id === state.agent ? "true" : "false", onclick: () => openAgent(row.id),
-      title: row.pending && row.pending.length ? "waiting for your answer" : (row.live ? row.state : "closed") },
-      el("span", { class: `dot ${dotKind(row)}` }),
-      el("span", { class: "name" }, row.title || row.id.slice(0, 15)),
-      el("span", { class: "when" }, ago(row.updated || row.created))))));
-  if (!rows.length) $("agents").replaceChildren(el("li", { class: "muted" }, filter ? "No match." : "No agents yet."));
+function agentMark(row) {
+  if (row.pending && row.pending.length) return "◆ ";
+  if (row.state === "running") return "● ";
+  return row.live ? "○ " : "  ";
+}
+
+function drawAgentSelect() {
+  const select = $("agent-select");
+  if (document.activeElement === select) return;  // do not redraw a list the person has open
+  const options = [el("option", { value: "" }, state.agents.length ? "Choose an agent…" : "No agents yet")];
+  for (const row of state.agents) {
+    options.push(el("option", { value: row.id },
+      `${agentMark(row)}${row.title || row.id.slice(0, 15)}${row.pending && row.pending.length ? "  (needs you)" : ""}  · ${ago(row.updated || row.created)}`));
+  }
+  select.replaceChildren(...options);
+  select.value = state.agent || "";
 }
 
 function showAgentState(row) {
@@ -174,49 +650,41 @@ function showAgentState(row) {
   for (const button of $("modes").querySelectorAll("button")) {
     button.setAttribute("aria-checked", button.dataset.mode === row.mode ? "true" : "false");
   }
-  $("agent-role").textContent = row.agent ? `· ${row.agent}` : "";
 }
-
-// ------------------------------------------------------------------ one agent
 
 function closeAgent() {
   if (state.stream) state.stream.abort();
   state.stream = null;
   state.agent = "";
   state.info = null;
+  state.todos = [];
+  drawTodos();
   finishTask(null);
   $("conversation").hidden = true;
   $("composer").hidden = true;
-  $("chat-head").hidden = true;
+  $("chat-bar").hidden = true;
   $("status").hidden = true;
   $("requests").replaceChildren();
   $("empty").hidden = false;
-  drawAgents();
+  drawAgentSelect();
 }
 
 async function openAgent(id) {
+  if (!id) { closeAgent(); linkTo(); return; }
   closeAgent();
   state.agent = id;
   state.seen = new Set();
   state.answered = new Set();
   state.lastSeq = 0;
-  state.todos = [];
   state.usage = { prompt: 0, completion: 0, lastPrompt: 0 };
   $("log").replaceChildren();
   $("empty").hidden = true;
   $("conversation").hidden = false;
   $("composer").hidden = false;
-  $("chat-head").hidden = false;
-  linkTo(state.project, id);
-  try {
-    const info = await api("GET", agentPath(""));
-    $("agent-name").textContent = info.title || id.slice(0, 15);
-    showAgentState(info);
-  } catch (err) {
-    $("agent-name").textContent = id.slice(0, 15);
-    if (String(err.message) === "unauthorized") return;
-  }
-  drawAgents();
+  $("chat-bar").hidden = false;
+  linkTo();
+  try { showAgentState(await api("GET", agentPath(""))); } catch (err) { if (String(err.message) === "unauthorized") return; }
+  drawAgentSelect();
   drawUsage();
   $("message").focus();
   follow(id);
@@ -226,40 +694,24 @@ async function follow(id) {
   const controller = new AbortController();
   state.stream = controller;
   while (state.agent === id && !controller.signal.aborted) {
+    let quiet = null;
     try {
       state.replaying = state.lastSeq === 0;
-      const response = await fetch(agentPath(`/events?since=${state.lastSeq}`), {
-        headers: { Authorization: `Bearer ${state.token}` }, signal: controller.signal,
+      quiet = setTimeout(endReplay, 500);
+      await streamEvents(agentPath(`/events?since=${state.lastSeq}`), controller.signal, (event) => {
+        onEvent(event);
+        clearTimeout(quiet);
+        quiet = setTimeout(endReplay, 400);  // the history arrives in one burst
       });
-      if (response.status === 401) { showLogin("The token was not accepted."); return; }
-      if (response.status === 404) {
-        note("This agent is not in this project any more (it may belong to a project or container that was removed).", "bad");
-        setConn("connected", "ok");
-        linkTo(state.project, "");
+    } catch (err) {
+      clearTimeout(quiet);
+      if (controller.signal.aborted) return;
+      if (err.status === 404) {
+        note("This agent is not in this project any more.", "bad");
+        state.agent = "";
+        linkTo();
         return;
       }
-      if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
-      setConn("connected", "ok");
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let quiet = setTimeout(endReplay, 400);  // the history arrives in one burst
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let cut;
-        while ((cut = buffer.indexOf("\n\n")) >= 0) {
-          const frame = buffer.slice(0, cut);
-          buffer = buffer.slice(cut + 2);
-          const data = frame.split("\n").filter((l) => l.startsWith("data: ")).map((l) => l.slice(6)).join("\n");
-          if (data) { try { onEvent(JSON.parse(data)); } catch (err) { console.warn(err); } }
-        }
-        clearTimeout(quiet);
-        quiet = setTimeout(endReplay, 400);
-      }
-    } catch (err) {
-      if (controller.signal.aborted) return;
       setConn("reconnecting…", "bad");
     }
     await new Promise((resolve) => setTimeout(resolve, 1500));
@@ -269,6 +721,7 @@ async function follow(id) {
 function endReplay() {
   if (!state.replaying) return;
   state.replaying = false;
+  setConn("connected", "ok");
   $("conversation").scrollTop = $("conversation").scrollHeight;
   if (state.task) showStatus();
 }
@@ -284,8 +737,6 @@ function add(node) {
 }
 function note(text, kind) { return add(el("li", { class: `note ${kind || ""}` }, text)); }
 
-// A task runs from the user's message to task_finished. Its tool steps are counted, not shown
-// (unless details are on, Ctrl+O), and fold into one line when it ends.
 function startTask(event) {
   finishTask(null);
   state.task = { started: Date.parse(event.ts || "") || Date.now(), steps: [], open: new Map(), activity: "Thinking", diff: "" };
@@ -341,7 +792,18 @@ function onToolResult(event) {
   }
   if (event.tool === "todo") takeTodos(null, String(result.output || ""));
   if (task) task.activity = "Thinking";
+  if (["edit_file", "write_files", "apply_patch", "move_file", "delete_file"].includes(event.tool) && !state.replaying) refreshFilesSoon();
   updateStatus();
+}
+
+let refreshTimer = null;
+function refreshFilesSoon() {
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(async () => {
+    await Promise.all([loadTree(), loadGit()]);
+    const tab = state.tabs.find((t) => t.id === state.activeTab);
+    if (tab) activateTab(tab.id);
+  }, 600);
 }
 
 function toolLine(step) {
@@ -389,8 +851,6 @@ function finishTask(event) {
     took > 0 ? el("span", {}, elapsed(took)) : null));
 }
 
-// Thinking between two replies is one block: the steps in between are hidden, so
-// separate "Thought for 2s" lines would only repeat themselves.
 function addThinking(text, seconds) {
   const last = $("log").lastElementChild;
   const box = last && last.firstElementChild && last.firstElementChild.classList.contains("thinking") ? last.firstElementChild : null;
@@ -417,15 +877,16 @@ function changesBlock(diff) {
   }
   const label = files.length ? `${plural(files.length, "file")} changed` : "changes";
   const box = el("details", { class: "changes" },
-    el("summary", {}, `${label} `, el("span", { class: "add" }, `+${added}`), " ", el("span", { class: "del" }, `−${removed}`),
-      files.length ? el("span", { class: "muted" }, `  ${short(files.join(", "), 80)}`) : null));
+    el("summary", {}, `${label} `, el("span", { class: "add" }, `+${added}`), " ", el("span", { class: "del" }, `−${removed}`)));
   box.addEventListener("toggle", () => {
     if (box.open && box.childNodes.length === 1) {
+      const links = el("div", { class: "muted", style: "font-size: 12px; margin: 4px 0" }, "Open: ",
+        ...files.flatMap((f, i) => [i ? ", " : "", el("button", { type: "button", class: "link", onclick: () => openFile(f) }, f)]));
       const wrap = mk("div", "codeblock");
       const head = mk("div", "codeblock-head");
       head.append(mk("span", "muted", "diff"), copyButton(() => diff));
       wrap.append(head, codeView(diff, "diff"));
-      box.append(wrap);
+      box.append(links, wrap);
     }
   });
   return el("li", {}, box);
@@ -438,7 +899,17 @@ function takeTodos(args, output) {
     const rows = output.split("\n").map((line) => /^\s*\[(\w+)\]\s*(.*)$/.exec(line)).filter(Boolean);
     if (rows.length) state.todos = rows.map((m) => ({ status: m[1], content: m[2] }));
   }
-  if (state.panelTab === "todos") drawTodos();
+  drawTodos();
+}
+function drawTodos() {
+  const strip = $("todo-strip");
+  if (!state.todos.length) { strip.hidden = true; return; }
+  strip.hidden = false;
+  const done = state.todos.filter((t) => t.status === "completed").length;
+  const now = state.todos.find((t) => t.status === "in_progress");
+  $("todo-summary").textContent = `Plan ${done}/${state.todos.length}${now ? ` · ${short(now.content, 50)}` : ""}`;
+  const mark = { completed: "✓", in_progress: "▸", pending: "○" };
+  $("todos").replaceChildren(...state.todos.map((t) => el("li", { class: t.status }, el("span", {}, mark[t.status] || "○"), el("span", {}, t.content))));
 }
 
 function onEvent(event) {
@@ -447,9 +918,7 @@ function onEvent(event) {
   if (seq) { state.seen.add(seq); state.lastSeq = Math.max(state.lastSeq, seq); }
   switch (event.type) {
     case "user_message":
-      document.querySelectorAll(".msg-user.queued").forEach((node) => {
-        if (node.dataset.text === (event.text || "").trim()) node.remove();
-      });
+      document.querySelectorAll(".msg-user.queued").forEach((node) => { if (node.dataset.text === (event.text || "").trim()) node.remove(); });
       add(el("li", { class: "msg-user" }, event.text || ""));
       startTask(event);
       break;
@@ -462,11 +931,7 @@ function onEvent(event) {
       break;
     }
     case "assistant_text":
-      if ((event.text || "").trim()) {
-        const li = el("li", { class: "msg-assistant" });
-        li.append(renderMarkdown(event.text));
-        add(li);
-      }
+      if ((event.text || "").trim()) { const li = el("li", { class: "msg-assistant" }); li.append(renderMarkdown(event.text)); add(li); }
       break;
     case "tool_started": onToolStarted(event); break;
     case "tool_result": onToolResult(event); break;
@@ -495,10 +960,9 @@ function onEvent(event) {
       break;
     case "task_finished":
       finishTask(event);
-      if (!state.replaying) { loadAgents(); if (state.panelTab === "changes") drawChanges(); }
+      if (!state.replaying) { loadAgents(); refreshFilesSoon(); }
       break;
-    case "error":
-      note(event.message || "error", "bad"); break;
+    case "error": note(event.message || "error", "bad"); break;
     case "session_closed":
       note("This agent's session closed. Send a message to open it again.");
       if (!state.replaying) loadAgents();
@@ -506,28 +970,23 @@ function onEvent(event) {
     case "mode_changed":
       if (state.info && event.mode) { state.info.mode = event.mode; showAgentState(state.info); }
       break;
-    default:
-      break;
+    default: break;
   }
 }
 
-// ------------------------------------------------------------------ the working line
+// ------------------------------------------------------------------ the working line and usage
 
 let ticker = null;
-function showStatus() {
-  if (!ticker) ticker = setInterval(updateStatus, 1000);
-  updateStatus();
-}
+function showStatus() { if (!ticker) ticker = setInterval(updateStatus, 1000); updateStatus(); }
 function updateStatus() {
   const task = state.task;
   if (!task || state.replaying) { $("status").hidden = true; return; }
   $("status").hidden = false;
   const waiting = $("requests").childElementCount > 0;
   $("status-text").textContent = waiting ? "Waiting for your answer…" : `${task.activity}…`;
-  const tokens = state.usage.completion ? ` · ↓ ${kTokens(state.usage.completion)} tokens` : "";
+  const tokens = state.usage.completion ? ` · ↓ ${kTokens(state.usage.completion)}` : "";
   $("status-meta").textContent = `(${elapsed(Date.now() - task.started)}${tokens} · esc to stop)`;
 }
-
 function drawUsage() {
   const limit = Number(state.health.context_tokens || 0);
   const used = state.usage.lastPrompt;
@@ -565,15 +1024,15 @@ function showRequest(event) {
     if (event.risky) box.append(el("p", { class: "risky" }, `⚠ ${event.risky}`));
     box.append(el("div", { class: "buttons" },
       el("button", { type: "button", class: "primary", onclick: () => send({ decision: "yes" }) }, "Yes ", el("kbd", {}, "Y")),
-      el("button", { type: "button", onclick: () => send({ decision: "always" }) }, "Always in this session ", el("kbd", {}, "A")),
+      el("button", { type: "button", onclick: () => send({ decision: "always" }) }, "Always ", el("kbd", {}, "A")),
       el("button", { type: "button", onclick: () => send({ decision: "no", reason: reason.value }) }, "No ", el("kbd", {}, "N"))),
     reason);
   } else if (event.kind === "plan_review") {
     const feedback = el("textarea", { rows: 2, placeholder: "what to change (for No)" });
     box.append(el("h4", {}, "The plan is ready. Build it?"), el("div", { class: "buttons" },
       el("button", { type: "button", class: "primary", onclick: () => send({ decision: "auto" }) }, "Yes, run it"),
-      el("button", { type: "button", onclick: () => send({ decision: "edits" }) }, "Yes, ask before commands"),
-      el("button", { type: "button", onclick: () => send({ decision: "ask" }) }, "Yes, ask before each step"),
+      el("button", { type: "button", onclick: () => send({ decision: "edits" }) }, "Ask before commands"),
+      el("button", { type: "button", onclick: () => send({ decision: "ask" }) }, "Ask before each step"),
       el("button", { type: "button", onclick: () => send({ decision: "no", feedback: feedback.value }) }, "No, change it")), feedback);
   } else {
     const answer = el("input", { placeholder: "your answer" });
@@ -589,7 +1048,7 @@ function showRequest(event) {
   }
 }
 
-// ------------------------------------------------------------------ sending
+// ------------------------------------------------------------------ sending and commands
 
 async function sendMessage(text) {
   const message = text.trim();
@@ -601,30 +1060,31 @@ async function sendMessage(text) {
   try { await api("POST", agentPath("/messages"), { text: message }); loadAgents(); }
   catch (err) { note(`Not sent: ${err.message}`, "bad"); }
 }
-
 async function setMode(mode) {
   if (!state.agent || !MODES.includes(mode)) return;
   try { await api("PUT", agentPath("/mode"), { mode }); if (state.info) { state.info.mode = mode; showAgentState(state.info); } }
   catch (err) { note(err.message, "bad"); }
 }
-
-async function stopTask() {
-  if (state.agent) await api("POST", agentPath("/cancel")).catch(() => {});
-}
-
+async function stopTask() { if (state.agent) await api("POST", agentPath("/cancel")).catch(() => {}); }
 async function undo() {
+  if (!state.agent) return;
   try {
     const done = await api("POST", agentPath("/undo"));
     const restored = Array.isArray(done.restored) ? done.restored.length : 0;
     note(restored ? `Undo: restored ${plural(restored, "file")}.` : "Undo: nothing to restore.", "good");
+    refreshFilesSoon();
   } catch (err) { note(`Undo: ${err.message}`, "bad"); }
 }
-
 async function fork() {
+  if (!state.agent) return;
   try { const info = await api("POST", agentPath("/fork"), {}); await loadAgents(); openAgent(info.id); }
   catch (err) { note(`Fork: ${err.message}`, "bad"); }
 }
-
+function toggleDetails() {
+  state.details = !state.details;
+  localStorage.setItem("crit-details", state.details ? "1" : "0");
+  if (state.agent) note(state.details ? "Tool steps on (Ctrl+O to hide)." : "Tool steps off (Ctrl+O to show).");
+}
 function runSlash(text) {
   const [word, arg] = text.trim().split(/\s+/, 2);
   switch (word) {
@@ -635,49 +1095,34 @@ function runSlash(text) {
     case "/fork": fork(); return true;
     case "/clear": $("log").replaceChildren(); return true;
     case "/details": toggleDetails(); return true;
-    case "/files": openPanel("files"); return true;
-    case "/changes": openPanel("changes"); return true;
+    case "/terminal": newTerminal(); return true;
     case "/new": openAgentDialog(); return true;
     case "/help": $("help-dialog").showModal(); return true;
     default: return false;
   }
 }
 
-function toggleDetails() {
-  state.details = !state.details;
-  localStorage.setItem("crit-details", state.details ? "1" : "0");
-  note(state.details ? "Tool details on (Ctrl+O to hide)." : "Tool details off (Ctrl+O to show).");
-}
-
 // ------------------------------------------------------------------ the composer: / and @
 
-function autosize() {
-  const box = $("message");
-  box.style.height = "auto";
-  box.style.height = `${Math.min(260, box.scrollHeight)}px`;
-}
-
+function autosize() { const box = $("message"); box.style.height = "auto"; box.style.height = `${Math.min(220, box.scrollHeight)}px`; }
 let searchTimer = null;
 function updateSuggest() {
   const box = $("message");
   const upto = box.value.slice(0, box.selectionStart);
   const slash = /^\/(\w*)$/.exec(upto);
-  const at = /(^|\s)@([\w./-]*)$/.exec(upto);
+  const at = /(^|\s)@([\w./:-]*)$/.exec(upto);
   if (slash) {
-    const items = SLASH.filter(([cmd]) => cmd.startsWith(`/${slash[1]}`))
-      .map(([cmd, arg, desc]) => ({ value: cmd + (arg ? " " : ""), label: cmd, desc: arg ? `${arg} — ${desc}` : desc }));
-    drawSuggest(items, "slash", 0);
+    drawSuggest(SLASH.filter(([cmd]) => cmd.startsWith(`/${slash[1]}`))
+      .map(([cmd, arg, desc]) => ({ value: cmd + (arg ? " " : ""), label: cmd, desc: arg ? `${arg} — ${desc}` : desc })), "slash", 0);
   } else if (at && state.project) {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(async () => {
       try {
-        const data = await api("GET", projectPath(`/files/search?q=${encodeURIComponent(at[2])}`));
+        const data = await api("GET", projectPath(`/files/search?q=${encodeURIComponent(at[2].split(":")[0])}`));
         drawSuggest(data.files.slice(0, 12).map((path) => ({ value: path, label: path, desc: "" })), "at", upto.length - at[2].length - 1);
       } catch (err) { hideSuggest(); }
     }, 120);
-  } else {
-    hideSuggest();
-  }
+  } else hideSuggest();
 }
 function drawSuggest(items, kind, start) {
   state.suggest = { items, index: 0, kind, start };
@@ -706,108 +1151,6 @@ function acceptSuggest() {
   autosize();
 }
 
-// ------------------------------------------------------------------ the side panel
-
-function openPanel(tab) {
-  $("panel").hidden = false;
-  localStorage.setItem("crit-panel", "1");
-  selectTab(tab || state.panelTab);
-}
-function togglePanel() {
-  if ($("panel").hidden) openPanel();
-  else { $("panel").hidden = true; localStorage.setItem("crit-panel", "0"); }
-}
-function selectTab(tab) {
-  state.panelTab = tab;
-  for (const button of document.querySelectorAll(".tabs button")) button.classList.toggle("on", button.dataset.tab === tab);
-  for (const name of ["todos", "files", "changes"]) $(`tab-${name}`).hidden = name !== tab;
-  refreshPanel();
-}
-function refreshPanel() {
-  if ($("panel").hidden) return;
-  if (state.panelTab === "todos") drawTodos();
-  else if (state.panelTab === "files") drawFiles(state.filesPath);
-  else drawChanges();
-}
-
-function drawTodos() {
-  const box = $("tab-todos");
-  if (!state.todos.length) { box.replaceChildren(el("p", { class: "muted" }, "The agent's plan shows here when it makes one.")); return; }
-  const mark = { completed: "✓", in_progress: "▸", pending: "○" };
-  box.replaceChildren(el("ul", { class: "todos" }, ...state.todos.map((t) =>
-    el("li", { class: t.status }, el("span", {}, mark[t.status] || "○"), el("span", {}, t.content)))));
-}
-
-function sizeText(bytes) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
-
-async function drawFiles(path) {
-  if (!state.project) return;
-  state.filesPath = path || "";
-  try {
-    const data = await api("GET", projectPath(`/files?path=${encodeURIComponent(state.filesPath)}`));
-    const parts = data.path ? data.path.split("/") : [];
-    $("crumbs").replaceChildren(el("button", { type: "button", onclick: () => drawFiles("") }, state.project),
-      ...parts.flatMap((part, i) => ["/", el("button", { type: "button", onclick: () => drawFiles(parts.slice(0, i + 1).join("/")) }, part)]));
-    $("tree").replaceChildren(...data.entries.map((entry) => {
-      const full = data.path ? `${data.path}/${entry.name}` : entry.name;
-      return el("li", {}, el("button", { type: "button", onclick: () => (entry.type === "dir" ? drawFiles(full) : viewFile(full)) },
-        el("span", {}, `${entry.type === "dir" ? "▸ " : ""}${entry.name}`),
-        entry.type === "file" ? el("span", { class: "size" }, sizeText(entry.size)) : null));
-    }));
-    if (!data.entries.length) $("tree").replaceChildren(el("li", { class: "muted" }, "Empty. Copy code in with docker cp."));
-    $("viewer").hidden = true;
-  } catch (err) { $("tree").replaceChildren(el("li", { class: "error" }, err.message)); }
-}
-
-async function viewFile(path) {
-  try {
-    const data = await api("GET", projectPath(`/file?path=${encodeURIComponent(path)}`));
-    const viewer = $("viewer");
-    viewer.hidden = false;
-    const head = el("div", { class: "viewer-head" }, el("code", {}, data.path),
-      el("span", {},
-        el("button", { type: "button", class: "small", onclick: () => insertMention(data.path) }, "@ mention"), " ",
-        el("button", { type: "button", class: "small", onclick: () => { viewer.hidden = true; } }, "Close")));
-    if (data.binary) viewer.replaceChildren(head, el("p", { class: "muted" }, `A binary file (${sizeText(data.size)}).`));
-    else viewer.replaceChildren(head, codeView(data.text, data.path, { numbered: true, maxLines: 6000 }),
-      data.truncated ? el("p", { class: "muted" }, "Shown up to 1 MB.") : "");
-    viewer.scrollIntoView({ block: "nearest" });
-  } catch (err) { note(err.message, "bad"); }
-}
-
-function insertMention(path) {
-  const box = $("message");
-  box.value = `${box.value}${box.value && !box.value.endsWith(" ") ? " " : ""}@${path} `;
-  box.focus();
-  autosize();
-}
-
-async function drawChanges() {
-  const box = $("tab-changes");
-  if (!state.project) return;
-  box.replaceChildren(el("p", { class: "muted" }, "Loading…"));
-  try {
-    const data = await api("GET", projectPath("/git"));
-    if (!data.repo) {
-      box.replaceChildren(el("p", { class: "muted" }, "Not a git repository. Each task's changes show in the conversation."));
-      return;
-    }
-    const nodes = [el("p", {}, "Branch ", el("code", {}, data.branch || "?"), ` · ${plural(data.status.length, "changed file")}`)];
-    if (data.status.length) {
-      nodes.push(el("ul", { class: "file-status" }, ...data.status.slice(0, 300).map((row) =>
-        el("li", {}, el("span", { class: "code" }, row.code.trim() || "·"),
-          el("button", { type: "button", class: "link", onclick: () => { selectTab("files"); viewFile(row.path.split(" -> ").pop()); } }, row.path)))));
-    }
-    if (data.diff) nodes.push(codeView(data.diff, "diff"));
-    if (data.truncated) nodes.push(el("p", { class: "muted" }, "The diff is cut at 400 KB."));
-    box.replaceChildren(...nodes);
-  } catch (err) { box.replaceChildren(el("p", { class: "error" }, err.message)); }
-}
-
 // ------------------------------------------------------------------ dialogs
 
 function openAgentDialog() {
@@ -815,7 +1158,6 @@ function openAgentDialog() {
   $("agent-dialog").showModal();
   $("agent-title").focus();
 }
-
 async function createAgent() {
   const body = { title: $("agent-title").value.trim(), mode: $("agent-mode").value };
   if ($("agent-role-select").value) body.agent = $("agent-role-select").value;
@@ -829,7 +1171,6 @@ async function createAgent() {
     openAgent(info.id);
   } catch (err) { alert(err.message); }
 }
-
 async function createProject() {
   const name = $("project-name").value.trim();
   try {
@@ -843,13 +1184,18 @@ async function createProject() {
 // ------------------------------------------------------------------ keys and wiring
 
 function onKey(ev) {
-  const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName);
+  const inTerminal = !!document.activeElement?.closest(".terminal-panel");
+  const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName) || inTerminal;
   if (document.querySelector("dialog[open]")) return;
+  if (ev.ctrlKey && ev.key === "`") { ev.preventDefault(); toggleTerminal(); return; }
+  if (inTerminal) return;  // the shell gets every other key
   if (ev.key === "Escape" && state.task) { ev.preventDefault(); stopTask(); return; }
+  if (ev.ctrlKey && ev.key.toLowerCase() === "p") { ev.preventDefault(); $("tree-filter").focus(); $("tree-filter").select(); return; }
   if (ev.ctrlKey && ev.key.toLowerCase() === "o") { ev.preventDefault(); toggleDetails(); return; }
-  if (ev.ctrlKey && ev.key.toLowerCase() === "b") { ev.preventDefault(); togglePanel(); return; }
   if (ev.ctrlKey && ev.key.toLowerCase() === "k") { ev.preventDefault(); openAgentDialog(); return; }
-  if (ev.shiftKey && ev.key === "Tab" && state.agent) {
+  if (ev.ctrlKey && ev.key.toLowerCase() === "l") { ev.preventDefault(); $("message").focus(); return; }
+  if (ev.ctrlKey && ev.key.toLowerCase() === "w" && state.activeTab) { ev.preventDefault(); closeTab(state.activeTab); return; }
+  if (ev.shiftKey && ev.key === "Tab" && state.agent && document.activeElement === $("message")) {
     ev.preventDefault();
     const now = state.info ? state.info.mode : "ask";
     setMode(MODES[(MODES.indexOf(now) + 1) % MODES.length]);
@@ -865,6 +1211,7 @@ function onKey(ev) {
 }
 
 function wire() {
+  welcomeCache = $("welcome");
   $("login-form").addEventListener("submit", (ev) => {
     ev.preventDefault();
     state.token = $("login-token").value.trim();
@@ -872,22 +1219,39 @@ function wire() {
     start();
   });
   $("theme").addEventListener("click", cycleTheme);
+  $("help").addEventListener("click", () => $("help-dialog").showModal());
+  $("help-close").addEventListener("click", () => $("help-dialog").close());
   $("project").addEventListener("change", () => selectProject($("project").value));
   $("add-project").addEventListener("click", () => $("project-dialog").showModal());
   $("project-cancel").addEventListener("click", () => $("project-dialog").close());
   $("project-form").addEventListener("submit", (ev) => { ev.preventDefault(); $("project-dialog").close(); createProject(); });
+  $("tree-refresh").addEventListener("click", () => { loadTree(); loadGit(); });
+  $("tree-collapse").addEventListener("click", () => { state.open.clear(); localStorage.setItem(`crit-open:${state.project}`, "[]"); drawTree(); });
+  $("tree-filter").addEventListener("input", findFiles);
+  $("tree-filter").addEventListener("keydown", (ev) => {
+    const items = [...$("tree-results").querySelectorAll("button")];
+    const at = items.findIndex((b) => b.classList.contains("on"));
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+      ev.preventDefault();
+      if (!items.length) return;
+      items[at]?.classList.remove("on");
+      items[(at + (ev.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].classList.add("on");
+    } else if (ev.key === "Enter") { ev.preventDefault(); items[Math.max(0, at)]?.click(); }
+    else if (ev.key === "Escape") { clearFind(); ev.target.blur(); }
+  });
+  $("changes-head").addEventListener("click", () => { $("changes").hidden = !$("changes").hidden; });
+  $("agent-select").addEventListener("change", () => openAgent($("agent-select").value));
   $("new-agent").addEventListener("click", openAgentDialog);
   $("empty-new").addEventListener("click", openAgentDialog);
   $("agent-cancel").addEventListener("click", () => $("agent-dialog").close());
   $("agent-form").addEventListener("submit", (ev) => { ev.preventDefault(); $("agent-dialog").close(); createAgent(); });
-  $("agent-filter").addEventListener("input", drawAgents);
-  $("help").addEventListener("click", () => $("help-dialog").showModal());
-  $("help-close").addEventListener("click", () => $("help-dialog").close());
   $("modes").addEventListener("click", (ev) => { const mode = ev.target.closest("button")?.dataset.mode; if (mode) setMode(mode); });
   $("undo").addEventListener("click", undo);
   $("fork").addEventListener("click", fork);
-  $("toggle-panel").addEventListener("click", togglePanel);
-  for (const button of document.querySelectorAll(".tabs button")) button.addEventListener("click", () => selectTab(button.dataset.tab));
+  $("term-new").addEventListener("click", newTerminal);
+  $("term-hide").addEventListener("click", () => showTerminalPanel(false));
+  $("sb-terminal").addEventListener("click", toggleTerminal);
+  window.addEventListener("resize", fitTerminals);
 
   const box = $("message");
   box.addEventListener("input", () => { autosize(); updateSuggest(); });
@@ -897,11 +1261,7 @@ function wire() {
       if (ev.key === "Tab" || (ev.key === "Enter" && state.suggest.kind === "at")) { ev.preventDefault(); acceptSuggest(); return; }
       if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); hideSuggest(); return; }
     }
-    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
-      ev.preventDefault();
-      $("composer").requestSubmit();
-      return;
-    }
+    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); $("composer").requestSubmit(); return; }
     if ((ev.key === "ArrowUp" || ev.key === "ArrowDown") && (!box.value || state.historyAt >= 0)) {
       const next = state.historyAt + (ev.key === "ArrowUp" ? 1 : -1);
       if (next >= -1 && next < state.history.length) {
@@ -923,6 +1283,7 @@ function wire() {
     sendMessage(text);
   });
   document.addEventListener("keydown", onKey);
+  wireSplitters();
 }
 
 async function start() {
@@ -940,9 +1301,9 @@ async function start() {
     const wanted = state.link.project || localStorage.getItem("crit-project") || (projects[0] && projects[0].name) || "";
     if (wanted && projects.some((p) => p.name === wanted)) {
       await selectProject(wanted);
+      if (state.link.file) openFile(state.link.file);
       if (state.link.agent) await openAgent(state.link.agent);
     }
-    if (localStorage.getItem("crit-panel") === "1") openPanel();
     drawUsage();
     if (window.Notification && Notification.permission === "default") Notification.requestPermission().catch(() => {});
   } catch (err) {
@@ -950,10 +1311,15 @@ async function start() {
   }
 }
 
+restorePanes();
 applyTheme();
 takeToken();
 wire();
 start();
 setInterval(() => {
-  if (state.token && !$("app").hidden && !document.hidden) { loadAgents().catch(() => {}); loadProjects().catch(() => {}); }
-}, 5000);
+  if (state.token && !$("app").hidden && !document.hidden) {
+    loadAgents().catch(() => {});
+    loadProjects().catch(() => {});
+    if (!state.task) loadGit().catch(() => {});
+  }
+}, 6000);

@@ -174,5 +174,30 @@ class ProjectViewTest(HostCase):
         self.assertEqual(self.call("GET", "/nope.js", token=None)[0], 401)
 
 
+@unittest.skipUnless(os.name == "posix", "terminals need a pty")
+class TerminalTest(HostCase):
+    def test_a_terminal_runs_commands_in_the_project_and_ends(self) -> None:
+        self._project("demo")
+        status, made = self.call("POST", "/v1/projects/demo/terminals", {"cols": 80, "rows": 24})
+        self.assertEqual(status, 201, made)
+        tid = made["id"]
+        self.assertEqual([t["id"] for t in self.call("GET", "/v1/projects/demo/terminals")[1]["terminals"]], [tid])
+        self.assertEqual(self.call("POST", f"/v1/projects/demo/terminals/{tid}/resize", {"cols": 120, "rows": 40})[1]["cols"], 120)
+        self.call("POST", f"/v1/projects/demo/terminals/{tid}/input", {"data": "echo crit-$((40+2)) && pwd\nexit\n"})
+        status, text = self.call("GET", f"/v1/projects/demo/terminals/{tid}/stream?since=0")
+        events = _sse(text)
+        output = "".join(e.get("data", "") for e in events if e["type"] == "output")
+        self.assertIn("crit-42", output)
+        self.assertIn(str(self.projects / "demo"), output)
+        self.assertEqual(events[-1]["type"], "exit")
+        self.assertEqual(self.call("DELETE", f"/v1/projects/demo/terminals/{tid}")[0], 200)
+        self.assertEqual(self.call("GET", f"/v1/projects/demo/terminals/{tid}/stream")[0], 404)
+
+    def test_unknown_terminals_and_projects_are_404(self) -> None:
+        self._project("demo")
+        self.assertEqual(self.call("POST", "/v1/projects/demo/terminals/0000abcd/input", {"data": "x"})[0], 404)
+        self.assertEqual(self.call("POST", "/v1/projects/nope/terminals", {})[0], 404)
+
+
 if __name__ == "__main__":
     unittest.main()

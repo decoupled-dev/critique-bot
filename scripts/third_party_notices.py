@@ -130,6 +130,22 @@ def optional_section() -> list[str]:
     return lines + [""]
 
 
+#: The crit host page's vendored scripts (src/critique_bot/host_ui): name, version, license file.
+WEB_VENDORED = (
+    ("xterm.js (@xterm/xterm, with @xterm/addon-fit 0.11.0)", "6.0.0", "src/critique_bot/host_ui/xterm.LICENSE",
+     "https://github.com/xtermjs/xterm.js"),
+)
+
+
+def web_section() -> list[str]:
+    lines = ["## In the crit host page", "",
+             "Served by `crit host` from `src/critique_bot/host_ui` (no outside requests).", ""]
+    for name, version, license_file, source in WEB_VENDORED:
+        text = (REPO / license_file).read_text(encoding="utf-8").strip()
+        lines += [f"### {name} {version}", "", f"License: MIT  ", f"Source: {source}", "", "```", text, "```", ""]
+    return lines
+
+
 def bundled_section() -> list[str]:
     return [
         "## In the release bundles only (zip, .deb)",
@@ -156,6 +172,7 @@ def main() -> int:
         "",
     ]
     parts += python_section()
+    parts += web_section()
     parts += optional_section()
     parts += bundled_section()
     OUT.write_text("\n".join(parts).rstrip() + "\n", encoding="utf-8")
