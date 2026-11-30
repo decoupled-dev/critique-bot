@@ -505,6 +505,7 @@ async function loadTerminals() {
 
 function showTerminalPanel(show) {
   $("terminal-panel").hidden = !show;
+  $("term-toggle").classList.toggle("on", show);
   $("term-splitter").hidden = !show;
   localStorage.setItem("crit-terminal", show ? "1" : "0");
   if (show) setTimeout(fitTerminals, 0);
@@ -1222,14 +1223,16 @@ function onKey(ev) {
   const inTerminal = !!document.activeElement?.closest(".terminal-panel");
   const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName) || inTerminal;
   if (document.querySelector("dialog[open]")) return;
-  if (ev.ctrlKey && ev.key === "`") { ev.preventDefault(); toggleTerminal(); return; }
+  // Alt+T: the terminal, also from inside it (Ctrl+` too, where the keyboard has it).
+  if ((ev.altKey && !ev.ctrlKey && ev.code === "KeyT") || (ev.ctrlKey && ev.key === "`")) { ev.preventDefault(); toggleTerminal(); return; }
   if (inTerminal) return;  // the shell gets every other key
   if (ev.key === "Escape" && state.task) { ev.preventDefault(); stopTask(); return; }
   if (ev.ctrlKey && ev.key.toLowerCase() === "p") { ev.preventDefault(); $("tree-filter").focus(); $("tree-filter").select(); return; }
   if (ev.ctrlKey && ev.key.toLowerCase() === "o") { ev.preventDefault(); toggleDetails(); return; }
   if (ev.ctrlKey && ev.key.toLowerCase() === "k") { ev.preventDefault(); startDraft(); return; }
   if (ev.ctrlKey && ev.key.toLowerCase() === "l") { ev.preventDefault(); $("message").focus(); return; }
-  if (ev.ctrlKey && ev.key.toLowerCase() === "w" && state.activeTab) { ev.preventDefault(); closeTab(state.activeTab); return; }
+  // Alt+W, not Ctrl+W: the browser closes its own tab on Ctrl+W before the page sees it.
+  if (ev.altKey && !ev.ctrlKey && ev.code === "KeyW" && state.activeTab) { ev.preventDefault(); closeTab(state.activeTab); return; }
   if (ev.shiftKey && ev.key === "Tab" && (state.agent || state.draft) && document.activeElement === $("message")) {
     ev.preventDefault();
     const now = state.draft ? state.draftMode : (state.info ? state.info.mode : "ask");
@@ -1287,6 +1290,8 @@ function wire() {
   $("term-new").addEventListener("click", newTerminal);
   $("term-hide").addEventListener("click", () => showTerminalPanel(false));
   $("sb-terminal").addEventListener("click", toggleTerminal);
+  $("term-toggle").addEventListener("click", toggleTerminal);
+  $("welcome-terminal").addEventListener("click", toggleTerminal);
   window.addEventListener("resize", fitTerminals);
 
   const box = $("message");

@@ -57,14 +57,18 @@
 
   <!-- center: open files and the terminal -->
   <section class="center">
-    <nav class="file-tabs" id="file-tabs" role="tablist"></nav>
+    <div class="tab-row">
+      <nav class="file-tabs" id="file-tabs" role="tablist"></nav>
+      <button type="button" class="tab-tool" id="term-toggle" title="Show or hide the terminal (Alt+T)">▣ Terminal</button>
+    </div>
     <div class="editor" id="editor">
       <div class="welcome" id="welcome">
         <div class="brand-big">crit</div>
         <p class="muted">Open a file from the tree, ask an agent on the right, or open a terminal.</p>
+        <p><button type="button" class="primary" id="welcome-terminal">▣ Open a terminal</button></p>
         <table class="keys">
           <tr><td><kbd>Ctrl</kbd>+<kbd>P</kbd></td><td>go to a file</td></tr>
-          <tr><td><kbd>Ctrl</kbd>+<kbd>`</kbd></td><td>terminal</td></tr>
+          <tr><td><kbd>Alt</kbd>+<kbd>T</kbd></td><td>terminal</td></tr>
           <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd></td><td>new chat (a new agent)</td></tr>
           <tr><td><kbd>Ctrl</kbd>+<kbd>L</kbd></td><td>focus the chat</td></tr>
         </table>
@@ -76,7 +80,7 @@
         <nav class="term-tabs" id="term-tabs"></nav>
         <button type="button" class="icon small-icon" id="term-new" title="New terminal" aria-label="new terminal">＋</button>
         <span class="spacer"></span>
-        <button type="button" class="icon small-icon" id="term-hide" title="Hide (Ctrl+`)" aria-label="hide terminal">⌄</button>
+        <button type="button" class="icon small-icon" id="term-hide" title="Hide (Alt+T)" aria-label="hide terminal">⌄</button>
       </header>
       <div class="term-body" id="term-body"></div>
     </section>
@@ -140,7 +144,7 @@
     <span class="meter" id="meter" title="context used" hidden><span id="meter-fill"></span></span>
     <span id="sb-context" class="muted"></span>
     <span id="sb-tokens" class="muted"></span>
-    <button type="button" class="link" id="sb-terminal" title="Terminal (Ctrl+`)">▣ Terminal</button>
+    <button type="button" class="link" id="sb-terminal" title="Terminal (Alt+T)">▣ Terminal</button>
   </footer>
 </div>
 
@@ -162,10 +166,10 @@
     <h2>Shortcuts</h2>
     <table class="keys">
       <tr><td><kbd>Ctrl</kbd>+<kbd>P</kbd></td><td>go to a file</td></tr>
-      <tr><td><kbd>Ctrl</kbd>+<kbd>`</kbd></td><td>show or hide the terminal</td></tr>
+      <tr><td><kbd>Alt</kbd>+<kbd>T</kbd></td><td>show or hide the terminal (works inside it too)</td></tr>
       <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd></td><td>new chat (a new agent)</td></tr>
       <tr><td><kbd>Ctrl</kbd>+<kbd>L</kbd></td><td>focus the message box</td></tr>
-      <tr><td><kbd>Ctrl</kbd>+<kbd>W</kbd></td><td>close the open file tab (outside the terminal)</td></tr>
+      <tr><td><kbd>Alt</kbd>+<kbd>W</kbd></td><td>close the open file tab</td></tr>
       <tr><td><kbd>Enter</kbd> / <kbd>Shift</kbd>+<kbd>Enter</kbd></td><td>send (queued while the agent works) / new line</td></tr>
       <tr><td><kbd>Esc</kbd></td><td>stop the agent's running task</td></tr>
       <tr><td><kbd>Shift</kbd>+<kbd>Tab</kbd></td><td>next permission mode</td></tr>
