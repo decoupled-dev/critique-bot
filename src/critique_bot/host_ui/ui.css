@@ -254,3 +254,5 @@ dialog::backdrop { background: rgba(0,0,0,.35); }
   .ide { --chat-w: 380px; --left-w: 230px; }
 }
 .file-view pre.code:not(.numbered) { padding: 8px 16px; }
+.draft-hint { padding: 18px 16px 0; font-size: 13px; }
+.draft-hint p { margin: 0 0 6px; }

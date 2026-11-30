@@ -65,7 +65,7 @@
         <table class="keys">
           <tr><td><kbd>Ctrl</kbd>+<kbd>P</kbd></td><td>go to a file</td></tr>
           <tr><td><kbd>Ctrl</kbd>+<kbd>`</kbd></td><td>terminal</td></tr>
-          <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd></td><td>new agent</td></tr>
+          <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd></td><td>new chat (a new agent)</td></tr>
           <tr><td><kbd>Ctrl</kbd>+<kbd>L</kbd></td><td>focus the chat</td></tr>
         </table>
       </div>
@@ -87,7 +87,7 @@
   <section class="chat" id="chat">
     <header class="chat-head">
       <select id="agent-select" aria-label="agent"></select>
-      <button type="button" class="small primary" id="new-agent" title="New agent (Ctrl+K)">New</button>
+      <button type="button" class="small primary" id="new-agent" title="New chat (Ctrl+K)">New</button>
     </header>
     <div class="chat-bar" id="chat-bar" hidden>
       <div class="modes" role="radiogroup" aria-label="permission mode" id="modes">
@@ -105,8 +105,12 @@
       <ul class="todos" id="todos"></ul>
     </details>
     <div id="empty" class="empty">
-      <p>Pick an agent above, or start one.</p>
-      <button type="button" class="primary" id="empty-new">New agent</button>
+      <p>Pick an agent above, or start a new chat.</p>
+      <button type="button" class="primary" id="empty-new">New chat</button>
+    </div>
+    <div id="draft-hint" class="draft-hint" hidden>
+      <p><b>New chat.</b> Your first message starts the agent; its name comes from that message.</p>
+      <p class="muted">Permissions: the buttons above. Role: the project's own, or <code>/role NAME</code> before you send.</p>
     </div>
     <div id="conversation" class="conversation" hidden>
       <ol id="log" class="log" aria-live="polite"></ol>
@@ -140,27 +144,6 @@
   </footer>
 </div>
 
-<dialog id="agent-dialog">
-  <form method="dialog" id="agent-form" class="dialog-form">
-    <h2>New agent</h2>
-    <label>Name <input id="agent-title" placeholder="what this agent is for" required></label>
-    <label>Role <select id="agent-role-select"></select></label>
-    <label>Permissions
-      <select id="agent-mode">
-        <option value="ask">ask: approve edits and commands</option>
-        <option value="edits">edits: edits run, commands ask</option>
-        <option value="auto">auto: everything runs</option>
-        <option value="plan">plan: plan first, then approve</option>
-      </select>
-    </label>
-    <label>First task <textarea id="agent-task" rows="4" placeholder="optional: what should it do?"></textarea></label>
-    <div class="dialog-actions">
-      <button type="button" id="agent-cancel">Cancel</button>
-      <button type="submit" class="primary">Create</button>
-    </div>
-  </form>
-</dialog>
-
 <dialog id="project-dialog">
   <form method="dialog" id="project-form" class="dialog-form">
     <h2>New project</h2>
@@ -180,7 +163,7 @@
     <table class="keys">
       <tr><td><kbd>Ctrl</kbd>+<kbd>P</kbd></td><td>go to a file</td></tr>
       <tr><td><kbd>Ctrl</kbd>+<kbd>`</kbd></td><td>show or hide the terminal</td></tr>
-      <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd></td><td>new agent</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd></td><td>new chat (a new agent)</td></tr>
       <tr><td><kbd>Ctrl</kbd>+<kbd>L</kbd></td><td>focus the message box</td></tr>
       <tr><td><kbd>Ctrl</kbd>+<kbd>W</kbd></td><td>close the open file tab (outside the terminal)</td></tr>
       <tr><td><kbd>Enter</kbd> / <kbd>Shift</kbd>+<kbd>Enter</kbd></td><td>send (queued while the agent works) / new line</td></tr>

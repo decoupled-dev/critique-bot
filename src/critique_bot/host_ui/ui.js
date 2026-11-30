@@ -17,7 +17,8 @@ const SLASH = [
   ["/clear", "", "clear the view (the session keeps its history)"],
   ["/details", "", "show or hide tool steps (Ctrl+O)"],
   ["/terminal", "", "open a terminal"],
-  ["/new", "", "a new agent"],
+  ["/new", "", "a new chat (a new agent)"],
+  ["/role", "NAME", "the role for a new chat, before its first message"],
   ["/help", "", "the shortcuts"],
 ];
 
@@ -26,6 +27,7 @@ const state = {
   seen: new Set(), answered: new Set(), lastSeq: 0, details: localStorage.getItem("crit-details") === "1",
   task: null, todos: [], history: JSON.parse(localStorage.getItem("crit-history") || "[]"), historyAt: -1,
   usage: { prompt: 0, completion: 0, lastPrompt: 0 }, agents: [], replaying: false,
+  draft: false, draftMode: localStorage.getItem("crit-mode") || "ask", draftRole: "", roles: [],
   suggest: { items: [], index: 0, kind: "", start: 0 },
   // files
   dirs: new Map(), open: new Set(), git: new Map(), gitDiff: "", branch: "", tabs: [], activeTab: "", selected: "",
@@ -476,11 +478,7 @@ function drawDiffTab(tab) {
 
 function insertMention(ref) {
   const box = $("message");
-  if ($("composer").hidden) {
-    openAgentDialog();
-    $("agent-task").value += `${$("agent-task").value ? " " : ""}@${ref} `;
-    return;
-  }
+  if ($("composer").hidden) startDraft();
   box.value = `${box.value}${box.value && !box.value.endsWith(" ") ? " " : ""}@${ref} `;
   box.focus();
   autosize();
@@ -641,8 +639,44 @@ function drawAgentSelect() {
     options.push(el("option", { value: row.id },
       `${agentMark(row)}${row.title || row.id.slice(0, 15)}${row.pending && row.pending.length ? "  (needs you)" : ""}  · ${ago(row.updated || row.created)}`));
   }
+  if (state.draft) options.splice(1, 0, el("option", { value: "__draft" }, "＋ New chat"));
   select.replaceChildren(...options);
-  select.value = state.agent || "";
+  select.value = state.draft ? "__draft" : (state.agent || "");
+}
+
+function showModeButtons(mode) {
+  for (const button of $("modes").querySelectorAll("button")) {
+    button.setAttribute("aria-checked", button.dataset.mode === mode ? "true" : "false");
+  }
+}
+
+// A new chat: nothing is asked. The first message makes the agent (its title is that message),
+// in the mode the buttons show and the project's role unless /role picked another.
+function startDraft() {
+  if (!state.project) { $("project-dialog").showModal(); return; }
+  closeAgent();
+  state.draft = true;
+  state.draftRole = "";
+  $("empty").hidden = true;
+  $("draft-hint").hidden = false;
+  $("conversation").hidden = true;
+  $("composer").hidden = false;
+  $("chat-bar").hidden = false;
+  showModeButtons(state.draftMode);
+  drawAgentSelect();
+  linkTo();
+  $("message").focus();
+}
+
+async function startFromDraft(message) {
+  const body = { title: short(message, 60), mode: state.draftMode, message };
+  if (state.draftRole) body.agent = state.draftRole;
+  try {
+    const info = await api("POST", projectPath("/sessions"), body);
+    state.draft = false;
+    await loadAgents();
+    await openAgent(info.id);
+  } catch (err) { alert(`Could not start the chat: ${err.message}`); }
 }
 
 function showAgentState(row) {
@@ -653,6 +687,8 @@ function showAgentState(row) {
 }
 
 function closeAgent() {
+  state.draft = false;
+  $("draft-hint").hidden = true;
   if (state.stream) state.stream.abort();
   state.stream = null;
   state.agent = "";
@@ -1052,7 +1088,14 @@ function showRequest(event) {
 
 async function sendMessage(text) {
   const message = text.trim();
-  if (!message || !state.agent) return;
+  if (!message) return;
+  if (state.draft) {
+    state.history = [message, ...state.history.filter((m) => m !== message)].slice(0, 100);
+    localStorage.setItem("crit-history", JSON.stringify(state.history));
+    startFromDraft(message);
+    return;
+  }
+  if (!state.agent) return;
   state.history = [message, ...state.history.filter((m) => m !== message)].slice(0, 100);
   localStorage.setItem("crit-history", JSON.stringify(state.history));
   state.historyAt = -1;
@@ -1061,7 +1104,10 @@ async function sendMessage(text) {
   catch (err) { note(`Not sent: ${err.message}`, "bad"); }
 }
 async function setMode(mode) {
-  if (!state.agent || !MODES.includes(mode)) return;
+  if (!MODES.includes(mode)) return;
+  localStorage.setItem("crit-mode", mode);
+  if (state.draft) { state.draftMode = mode; showModeButtons(mode); return; }
+  if (!state.agent) return;
   try { await api("PUT", agentPath("/mode"), { mode }); if (state.info) { state.info.mode = mode; showAgentState(state.info); } }
   catch (err) { note(err.message, "bad"); }
 }
@@ -1096,7 +1142,14 @@ function runSlash(text) {
     case "/clear": $("log").replaceChildren(); return true;
     case "/details": toggleDetails(); return true;
     case "/terminal": newTerminal(); return true;
-    case "/new": openAgentDialog(); return true;
+    case "/new": startDraft(); return true;
+    case "/role": {
+      const found = state.roles.find((r) => r.id === arg || r.label.toLowerCase() === String(arg || "").toLowerCase());
+      if (!state.draft) note("/role sets the role of a new chat, before its first message.");
+      else if (!found) alert(`Roles: ${state.roles.map((r) => r.id).join(", ")}`);
+      else { state.draftRole = found.id; $("draft-hint").querySelector(".muted").textContent = `Role: ${found.label}. Permissions: the buttons above.`; }
+      return true;
+    }
     case "/help": $("help-dialog").showModal(); return true;
     default: return false;
   }
@@ -1153,24 +1206,6 @@ function acceptSuggest() {
 
 // ------------------------------------------------------------------ dialogs
 
-function openAgentDialog() {
-  if (!state.project) { $("project-dialog").showModal(); return; }
-  $("agent-dialog").showModal();
-  $("agent-title").focus();
-}
-async function createAgent() {
-  const body = { title: $("agent-title").value.trim(), mode: $("agent-mode").value };
-  if ($("agent-role-select").value) body.agent = $("agent-role-select").value;
-  const task = $("agent-task").value.trim();
-  if (task) body.message = task;
-  try {
-    const info = await api("POST", projectPath("/sessions"), body);
-    $("agent-title").value = "";
-    $("agent-task").value = "";
-    await loadAgents();
-    openAgent(info.id);
-  } catch (err) { alert(err.message); }
-}
 async function createProject() {
   const name = $("project-name").value.trim();
   try {
@@ -1192,12 +1227,12 @@ function onKey(ev) {
   if (ev.key === "Escape" && state.task) { ev.preventDefault(); stopTask(); return; }
   if (ev.ctrlKey && ev.key.toLowerCase() === "p") { ev.preventDefault(); $("tree-filter").focus(); $("tree-filter").select(); return; }
   if (ev.ctrlKey && ev.key.toLowerCase() === "o") { ev.preventDefault(); toggleDetails(); return; }
-  if (ev.ctrlKey && ev.key.toLowerCase() === "k") { ev.preventDefault(); openAgentDialog(); return; }
+  if (ev.ctrlKey && ev.key.toLowerCase() === "k") { ev.preventDefault(); startDraft(); return; }
   if (ev.ctrlKey && ev.key.toLowerCase() === "l") { ev.preventDefault(); $("message").focus(); return; }
   if (ev.ctrlKey && ev.key.toLowerCase() === "w" && state.activeTab) { ev.preventDefault(); closeTab(state.activeTab); return; }
-  if (ev.shiftKey && ev.key === "Tab" && state.agent && document.activeElement === $("message")) {
+  if (ev.shiftKey && ev.key === "Tab" && (state.agent || state.draft) && document.activeElement === $("message")) {
     ev.preventDefault();
-    const now = state.info ? state.info.mode : "ask";
+    const now = state.draft ? state.draftMode : (state.info ? state.info.mode : "ask");
     setMode(MODES[(MODES.indexOf(now) + 1) % MODES.length]);
     return;
   }
@@ -1240,11 +1275,12 @@ function wire() {
     else if (ev.key === "Escape") { clearFind(); ev.target.blur(); }
   });
   $("changes-head").addEventListener("click", () => { $("changes").hidden = !$("changes").hidden; });
-  $("agent-select").addEventListener("change", () => openAgent($("agent-select").value));
-  $("new-agent").addEventListener("click", openAgentDialog);
-  $("empty-new").addEventListener("click", openAgentDialog);
-  $("agent-cancel").addEventListener("click", () => $("agent-dialog").close());
-  $("agent-form").addEventListener("submit", (ev) => { ev.preventDefault(); $("agent-dialog").close(); createAgent(); });
+  $("agent-select").addEventListener("change", () => {
+    const value = $("agent-select").value;
+    if (value !== "__draft") openAgent(value);
+  });
+  $("new-agent").addEventListener("click", startDraft);
+  $("empty-new").addEventListener("click", startDraft);
   $("modes").addEventListener("click", (ev) => { const mode = ev.target.closest("button")?.dataset.mode; if (mode) setMode(mode); });
   $("undo").addEventListener("click", undo);
   $("fork").addEventListener("click", fork);
@@ -1291,9 +1327,7 @@ async function start() {
   try {
     state.health = await api("GET", "/v1/health");
     $("sb-model").textContent = state.health.model || "";
-    const roles = await api("GET", "/v1/roles");
-    $("agent-role-select").replaceChildren(el("option", { value: "" }, "(the project's role)"),
-      ...roles.roles.map((role) => el("option", { value: role.id, title: role.summary }, role.label)));
+    state.roles = (await api("GET", "/v1/roles")).roles;
     $("login").hidden = true;
     $("app").hidden = false;
     setConn("connected", "ok");
