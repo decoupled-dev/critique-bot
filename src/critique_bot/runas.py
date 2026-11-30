@@ -12,6 +12,9 @@ Set by the environment (the image's entrypoint does this):
 
     CRIT_RUN_AS=1000:1000:/work/agent-home       uid:gid:home for every program crit starts
     CRIT_TERMINAL_AS=1003:1000:/work/user-home   uid:gid:home for the page's terminals
+    CRIT_CONTAINED=1                             the container is the sandbox: no network, and the
+                                                 commands' user cannot reach crit's own files, so
+                                                 auto mode runs commands unasked (risky ones still ask)
 
 The capabilities are in crit host's effective set only: :func:`activate` clears the ambient set,
 so a program crit starts has none after its exec. Linux only; without the variables nothing
@@ -31,7 +34,7 @@ from dataclasses import dataclass
 from typing import Any
 
 #: Variables a started program must not see (where crit host keeps its secrets).
-_HIDDEN_ENV = ("CRIT_HOME", "CRIT_HOST_TOKEN", "CRIT_RUN_AS", "CRIT_TERMINAL_AS")
+_HIDDEN_ENV = ("CRIT_HOME", "CRIT_HOST_TOKEN", "CRIT_RUN_AS", "CRIT_TERMINAL_AS", "CRIT_CONTAINED")
 
 
 @dataclass(frozen=True)
@@ -52,6 +55,7 @@ class Identity:
 _lock = threading.Lock()
 _agent: Identity | None = None
 _terminal: Identity | None = None
+_contained = False
 _original_init = subprocess.Popen.__init__
 
 
@@ -64,6 +68,12 @@ def _parse(raw: str, name: str) -> Identity | None:
 
 def active() -> bool:
     return _agent is not None
+
+
+def contained() -> bool:
+    """Commands run contained by their surroundings (the crit-gpu container), as crit's OS
+    sandbox would contain them: only ever true together with the user split."""
+    return _agent is not None and _contained
 
 
 def agent() -> Identity | None:
@@ -79,7 +89,7 @@ def activate(environ: dict[str, str] | None = None) -> bool:
 
     Raises RuntimeError when the variables are set but this process cannot do it (no
     CAP_SETUID): running everything as crit host's own user would silently undo the split."""
-    global _agent, _terminal
+    global _agent, _terminal, _contained
     env = os.environ if environ is None else environ
     agent_id = _parse(env.get("CRIT_RUN_AS", ""), "crit")
     if agent_id is None:
@@ -92,9 +102,10 @@ def activate(environ: dict[str, str] | None = None) -> bool:
     with _lock:
         _agent = agent_id
         _terminal = _parse(env.get("CRIT_TERMINAL_AS", ""), "you")
+        _contained = env.get("CRIT_CONTAINED", "") == "1"
         if subprocess.Popen.__init__ is not _popen_init:
             subprocess.Popen.__init__ = _popen_init  # type: ignore[method-assign]
-    for key in ("CRIT_RUN_AS", "CRIT_TERMINAL_AS"):
+    for key in ("CRIT_RUN_AS", "CRIT_TERMINAL_AS", "CRIT_CONTAINED"):
         os.environ.pop(key, None)
     # Project files this process writes are shared with the commands through the group.
     os.umask(0o007)

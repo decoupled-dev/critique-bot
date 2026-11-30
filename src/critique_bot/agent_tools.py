@@ -4561,7 +4561,9 @@ def permission_for(name: str, args: dict[str, Any] | None, ctx: ToolContext) -> 
                 perm.runs_code = not perm.read_only and runs_project_code(command)
         if perm.kind == "command" and tool in {"run_command", "command_input"}:
             policy = getattr(ctx.session, "sandbox", None)
-            perm.contained = bool(policy is not None and getattr(policy, "sandboxed", False))
+            from critique_bot import runas
+
+            perm.contained = bool(policy is not None and getattr(policy, "sandboxed", False)) or runas.contained()
     return perm
 
 

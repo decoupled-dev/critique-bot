@@ -474,6 +474,20 @@ class UseSandboxTests(unittest.TestCase):
         network = agent_tools.permission_for("run_command", {"command": "curl https://x.example"}, ctx)
         self.assertFalse(network.contained)
 
+    def test_in_the_container_commands_are_contained_without_bwrap(self) -> None:
+        from critique_bot import runas
+
+        ctx = agent_tools.ToolContext(workspace=self.ws, session=self.session)
+        note = agent_shell.use_sandbox(self.session, {"sandbox": "full"})
+        self.assertFalse(agent_tools.permission_for("run_command", {"command": "make"}, ctx).contained)
+        with mock.patch.object(runas, "contained", return_value=True):
+            note = agent_shell.use_sandbox(self.session, {"sandbox": "full"})
+            perm = agent_tools.permission_for("run_command", {"command": "make"}, ctx)
+            risky = agent_tools.risky_command("git reset --hard")
+        self.assertIn("isolated container", note)
+        self.assertTrue(perm.contained)
+        self.assertTrue(risky)  # still asks in auto mode
+
 
 class _Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802

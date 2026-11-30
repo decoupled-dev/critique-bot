@@ -145,7 +145,7 @@ trap 'kill "$LLAMA_PID" 2>/dev/null; exit 0' TERM INT
 # crit host as crit-host, keeping only the right to start programs as other users (crit, you).
 # 0.0.0.0 inside the container's own network; docker publishes the port on the host's 127.0.0.1.
 env HOME=/work/crit-home CRIT_HOME=/work/crit-home \
-  CRIT_RUN_AS=1000:1000:/work/agent-home CRIT_TERMINAL_AS=1003:1000:/work/user-home CRIT_HOST_PEERS="$PEERS" \
+  CRIT_RUN_AS=1000:1000:/work/agent-home CRIT_TERMINAL_AS=1003:1000:/work/user-home CRIT_CONTAINED=1 CRIT_HOST_PEERS="$PEERS" \
   setpriv --reuid=1001 --regid=1000 --init-groups \
     --inh-caps=-all,+setuid,+setgid --ambient-caps=-all,+setuid,+setgid -- \
   crit host --projects "$CRIT_PROJECTS" --listen 0.0.0.0 --insecure --port "$PORT" &

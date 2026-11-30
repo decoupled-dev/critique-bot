@@ -2774,6 +2774,10 @@ def _apply_sandbox(session: Any, wanted: Any, *, offline: bool, home: Path | Non
         session.sandbox = None
         _unsandbox_extensions()
         audit.record("sandbox", event="session", mode=sandbox.FULL, workspace=str(session.workspace))
+        from critique_bot import runas
+
+        if runas.contained():
+            return "commands run in the isolated container (no network, as their own user); risky ones still ask"
         return "sandbox is off (\"sandbox\": \"full\"): commands run with your own rights" if wanted.explicit else ""
     found = sandbox.availability(platform_name)
     if not found.ok:

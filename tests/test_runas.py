@@ -15,6 +15,13 @@ class RunAsTest(unittest.TestCase):
     def tearDown(self) -> None:
         runas._agent = None
         runas._terminal = None
+        runas._contained = False
+
+    def test_contained_needs_the_user_split(self) -> None:
+        runas._contained = True
+        self.assertFalse(runas.contained())  # the variable alone never turns prompts off
+        runas._agent = runas.Identity(1000, 1000, "/h", "crit")
+        self.assertTrue(runas.contained())
 
     def test_off_without_the_variable(self) -> None:
         self.assertFalse(runas.activate({}))
