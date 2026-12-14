@@ -21,7 +21,6 @@ import json
 import math
 import os
 import re
-import shlex
 import sqlite3
 import subprocess
 import sys
@@ -30,6 +29,8 @@ import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
+
+from critique_bot.agent_shell import split_command
 
 Lines = dict[str, set[int]]
 
@@ -122,7 +123,7 @@ def _lcov(text: str, workspace: Path, known: set[str]) -> Lines:
 def python_argv(command: str) -> list[str] | None:
     """The arguments after ``python`` for a Python test command, or None for other commands."""
     try:
-        words = shlex.split(command)
+        words = split_command(command)
     except ValueError:
         return None
     if not words:
@@ -146,8 +147,8 @@ def run_python(command: str, workspace: Path, *, timeout: float, env: dict[str, 
     with tempfile.TemporaryDirectory(prefix="crit-cov-") as tmp:
         out = Path(tmp) / "lines.json"
         python = sys.executable
-        words = shlex.split(command)
-        if Path(words[0]).name.startswith("python") and "/" in words[0]:
+        words = split_command(command)
+        if Path(words[0]).name.startswith("python") and ("/" in words[0] or os.sep in words[0]):
             python = words[0]
         try:
             proc = subprocess.run([python, str(tracer), str(out), str(workspace), "--", *argv], cwd=str(workspace),
