@@ -35,6 +35,7 @@ import os
 import re
 import secrets
 import socket
+import socketserver
 import sys
 import threading
 from importlib import resources
@@ -158,12 +159,44 @@ class Projects:
                 log.warn(f"host: closing a project failed: {exc}")
 
 
+class _BoundedUnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    """The page on a unix socket, at most ``MAX_CONNECTIONS`` connections at once.
+
+    For a container without a network (``--network none``): the host forwards its own
+    127.0.0.1:PORT to the socket, so the browser still talks to 127.0.0.1.
+    """
+
+    daemon_threads = True
+    slots: threading.BoundedSemaphore
+
+    def get_request(self) -> Any:
+        request, _ = super().get_request()
+        return request, ("unix-socket", 0)  # http.server logs and checks client_address[0]
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        if not self.slots.acquire(blocking=False):
+            log.warn(f"host: more than {MAX_CONNECTIONS} connections; one closed")
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+
 class HostServer:
     """The HTTP server around :class:`Projects`, with the web page."""
 
     def __init__(self, projects_root: Path, config: BotConfig, *, host: str = "127.0.0.1", port: int = 8765,
                  insecure: bool = False, token: str | None = None, publish: bool = True, names: Any = (),
-                 peers: Any = ()) -> None:
+                 peers: Any = (), unix: str | None = None) -> None:
         check_bind(host, insecure=insecure)
         self.allowed_names = allowed_names(host, names)
         #: When set, the only addresses that may connect (the container's bridge gateway).
@@ -177,6 +210,16 @@ class HostServer:
         self.host = host
         self.publish = publish
         handler = type("HostHandler", (_Handler,), {"app": self})
+        #: The unix socket the page is served on (``--unix``), or None for a TCP port.
+        self.unix = str(unix) if unix else None
+        if self.unix:
+            if self.peers:
+                raise HostError("--peer names network addresses; it does not apply to --unix")
+            self._bind_unix(Path(self.unix), handler)
+            self.port = int(port)  # the port the host forwards to the socket: what the browser opens
+            self.url = f"http://127.0.0.1:{self.port}"
+            self._thread = None
+            return
         family = socket.AF_INET6 if ":" in host.strip("[]") else socket.AF_INET
         server_class = type("HostHTTPServer", (_BoundedServer,), {
             "address_family": family, "daemon_threads": True,
@@ -189,6 +232,22 @@ class HostServer:
         shown = f"[{host.strip('[]')}]" if ":" in host.strip("[]") else host
         self.url = f"http://{shown}:{self.port}"
         self._thread: threading.Thread | None = None
+
+    def _bind_unix(self, path: Path, handler: Any) -> None:
+        if path.is_socket():
+            path.unlink()  # left by an earlier start: nothing answers on it any more
+        elif path.exists():
+            raise HostError(f"{path} exists and is not a socket")
+        server_class = type("HostUnixServer", (_BoundedUnixServer,), {
+            "slots": threading.BoundedSemaphore(MAX_CONNECTIONS)})
+        old = os.umask(0o177)  # the socket is born readable by this user only
+        try:
+            self.httpd = server_class(str(path), handler)
+        except OSError as exc:
+            raise HostError(f"cannot listen on {path}: {exc}") from exc
+        finally:
+            os.umask(old)
+        os.chmod(path, 0o600)
 
     # ------------------------------------------------------------------ running
 
@@ -214,6 +273,8 @@ class HostServer:
         self.httpd.server_close()
         self.terminals.close()
         self.projects.close()
+        if self.unix:
+            Path(self.unix).unlink(missing_ok=True)
         if self.publish:
             server_file().unlink(missing_ok=True)
 
@@ -228,6 +289,7 @@ class HostServer:
         # lives only in this process's memory and in the address printed at start.
         _write_private(server_file(), json.dumps({
             "url": self.url, "host": self.host, "port": self.port, "pid": os.getpid(),
+            **({"unix": self.unix} if self.unix else {}),
             "projects": str(self.projects.root), "kind": "host", "version": __version__,
             "started": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         }, indent=2) + "\n")

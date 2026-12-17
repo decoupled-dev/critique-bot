@@ -1261,6 +1261,10 @@ def _main_host(argv: list[str]) -> int:
     parser.add_argument("--peer", action="append", default=[], metavar="ADDRESS",
                         help="accept connections only from this address (repeatable; default: CRIT_HOST_PEERS, "
                         "else any). In the container: the bridge gateway, so processes inside cannot connect")
+    parser.add_argument("--unix", default=None, metavar="PATH",
+                        help="serve the page on this unix socket instead of a TCP port, for a container without a "
+                        "network: the host forwards its 127.0.0.1:PORT to the socket (--port is then that port, "
+                        "the one the browser opens)")
     args = parser.parse_args(argv)
     peers = list(args.peer) + [item for item in os.environ.get("CRIT_HOST_PEERS", "").replace(",", " ").split() if item]
     from critique_bot import runas
@@ -1286,12 +1290,15 @@ def _main_host(argv: list[str]) -> int:
                  "(the container's entrypoint) still carry it. For the strictest setup let crit host make one.")
     try:
         app = host_mod.HostServer(Path(args.projects), config, host=listen, port=args.port,
-                                  insecure=args.insecure, token=token, names=args.allow_name, peers=peers)
+                                  insecure=args.insecure, token=token, names=args.allow_name, peers=peers,
+                                  unix=args.unix)
     except (server.ServerError, host_mod.HostError) as exc:
         log.notice(f"crit host: {exc}")
         return 1
     shown = "127.0.0.1" if listen in {"0.0.0.0", "::", "[::]"} else None  # nosec B104 - a display name
     print(f"crit host: projects in {app.projects.root}", file=sys.stderr)
+    if app.unix:
+        print(f"crit host: on unix socket {app.unix}; the host forwards 127.0.0.1:{app.port} to it", file=sys.stderr)
     print(f"open: {host_mod.page_url(app, shown)}", file=sys.stderr, flush=True)
     try:
         app.serve_forever()

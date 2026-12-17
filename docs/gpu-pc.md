@@ -232,3 +232,12 @@ Docker is not a virtual machine: the container shares the GPU PC's kernel. For V
 | The page asks for a token | The container restarted (new token) | Copy the `open:` line from `docker logs crit` |
 | Replies say the conversation no longer fits | `--ctx` too small (crit's prompt is about 8K tokens) | 32768 is the practical minimum |
 | The agent never makes a tool call | The model is too small for crit's tool format | Use Qwen3-14B or larger |
+
+## In a container without a network (`--unix`)
+
+A container started with `--network none` has no port to publish. `crit host --unix PATH --port 8781`
+serves the page on a unix socket instead (readable by its own user only), and a program on the host
+forwards the host's `127.0.0.1:8781` to it, for example
+`socat TCP-LISTEN:8781,bind=127.0.0.1,reuseaddr,fork UNIX-CONNECT:/path/to/crit.sock`.
+`--port` is then the port the browser opens; the page and the token work as above. `--peer` does
+not apply to a socket.

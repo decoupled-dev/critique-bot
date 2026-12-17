@@ -265,3 +265,76 @@ class TerminalTest(HostCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(hasattr(__import__("socket"), "AF_UNIX"), "unix sockets")
+class UnixSocketTest(unittest.TestCase):
+    """``crit host --unix``: the page on a socket the host forwards its 127.0.0.1:PORT to."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory(dir="/tmp")  # a socket path must stay short
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name)
+        env = mock.patch.dict(os.environ, {"CRIT_HOME": str(base / "home")})
+        env.start()
+        self.addCleanup(env.stop)
+        self.sock = base / "crit.sock"
+        self.app = host.HostServer(base / "projects", BotConfig(url="http://127.0.0.1:9", model="Model"),
+                                   port=8781, unix=str(self.sock))
+        self.app.start()
+        self.addCleanup(self.app.close)
+
+    def _get(self, path: str, *, token: str | None = None, hostname: str = "127.0.0.1:8781") -> tuple[int, str]:
+        import http.client
+        import socket
+
+        class _Conn(http.client.HTTPConnection):
+            def connect(conn) -> None:  # noqa: N805 - http.client's own method
+                conn.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                conn.sock.settimeout(10)
+                conn.sock.connect(str(self.sock))
+
+        conn = _Conn("127.0.0.1", 8781, timeout=10)
+        conn.putrequest("GET", path, skip_host=True)
+        conn.putheader("Host", hostname)
+        if token:
+            conn.putheader("Authorization", f"Bearer {token}")
+        conn.endheaders()
+        response = conn.getresponse()
+        body = response.read().decode("utf-8", "replace")
+        conn.close()
+        return response.status, body
+
+    def test_the_page_and_the_api_answer_on_the_socket(self) -> None:
+        status, page = self._get("/")
+        self.assertEqual(status, 200)
+        self.assertIn("<title>crit</title>", page)
+        self.assertEqual(self._get("/v1/health")[0], 401)
+        self.assertEqual(self._get("/v1/health", token=self.app.token)[0], 200)
+
+    def test_only_its_owner_can_open_the_socket(self) -> None:
+        self.assertEqual(self.sock.stat().st_mode & 0o777, 0o600)
+
+    def test_the_address_is_the_forwarded_port(self) -> None:
+        self.assertEqual(self.app.url, "http://127.0.0.1:8781")
+        self.assertTrue(host.page_url(self.app).startswith("http://127.0.0.1:8781/#token="))
+
+    def test_other_host_names_are_still_refused(self) -> None:
+        self.assertEqual(self._get("/v1/health", token=self.app.token, hostname="evil.example:8781")[0], 421)
+
+    def test_closing_removes_the_socket(self) -> None:
+        self.app.close()
+        self.assertFalse(self.sock.exists())
+
+    def test_a_file_in_the_way_is_not_replaced(self) -> None:
+        other = Path(self.tmp.name) / "not-a-socket"
+        other.write_text("keep", encoding="utf-8")
+        with self.assertRaises(host.HostError):
+            host.HostServer(Path(self.tmp.name) / "p2", BotConfig(url="http://127.0.0.1:9", model="Model"),
+                            port=8782, unix=str(other), publish=False)
+        self.assertEqual(other.read_text(encoding="utf-8"), "keep")
+
+    def test_peers_do_not_apply_to_a_socket(self) -> None:
+        with self.assertRaises(host.HostError):
+            host.HostServer(Path(self.tmp.name) / "p3", BotConfig(url="http://127.0.0.1:9", model="Model"),
+                            port=8783, unix=str(Path(self.tmp.name) / "p3.sock"), publish=False, peers=["172.17.0.1"])
