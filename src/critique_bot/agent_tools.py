@@ -326,6 +326,9 @@ class Permission:
     #: For a command: whether it only reads, judged with its folder (a git command in a repository
     #: whose config names a program is not). None: not judged; callers check the command text.
     read_only: bool | None = None
+    #: It sends data off this machine without being a network call itself (a manifest action with
+    #: ``sends``, such as a push through a host helper): taint refuses it in auto mode.
+    sends: bool = False
 
 
 def execute(name: str, arguments: dict[str, Any] | None, ctx: ToolContext) -> dict[str, Any]:

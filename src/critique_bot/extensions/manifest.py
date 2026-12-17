@@ -48,8 +48,10 @@ related commands share one tool with an ``action`` argument. Each action has its
 ``argv`` (or, for crit's own packs only, a Python ``handler``), and may set ``read_only``,
 ``required`` arguments, ``patterns`` (a regular expression each named string argument must
 match in full; checked by crit, not sent to the model), ``timeout_s``, ``env``, ``taint``,
-``risk`` (a reason: the call asks in every mode, auto included) and ``device = true`` (it
-changes a connected device: always asks, even with ``confirm_risky`` off).
+``risk`` (a reason: the call asks in every mode, auto included), ``device = true`` (it
+changes a connected device: always asks, even with ``confirm_risky`` off) and ``sends = true``
+(it sends data off this machine, for example through a host helper that pushes to GitLab:
+refused in a tainted session in auto mode, like ``git push``).
 """
 
 from __future__ import annotations
@@ -114,6 +116,8 @@ class Action:
     env: tuple[tuple[str, str], ...] = ()
     #: None: the tool's taint.
     taint: str | None = None
+    #: It sends data off this machine (a push through a host helper): refused under taint in auto mode.
+    sends: bool = False
 
 
 @dataclass
@@ -276,9 +280,9 @@ class ManifestTool:
             perm = handler.permission(Call(self, action.name, args, argv, ctx))
             if perm is not None:
                 return perm
-        if action.risk:
+        if action.risk or action.sends:
             return Permission("command", label, f"tool:{self.name}:{action.name}", shown, risk=action.risk,
-                              tool=self.name)
+                              tool=self.name, sends=action.sends)
         if self._action_read_only(action) and not self.network and self.sandbox != "full":
             return Permission("read", label, "", shown, tool=self.name)
         risk = "it runs with full access (sandbox = \"full\")" if self.sandbox == "full" else ""
@@ -547,7 +551,7 @@ def from_data(data: dict[str, Any], *, path: Path | None = None, scope: str = "u
 
 
 _ACTION_KEYS = {"argv", "handler", "read_only", "risk", "device", "required", "patterns", "timeout_s", "env", "taint",
-                "description"}
+                "description", "sends"}
 
 
 def _load_actions(where: str, raw: Any, params: dict[str, Any], scope: str,
@@ -607,7 +611,7 @@ def _load_actions(where: str, raw: Any, params: dict[str, Any], scope: str,
             read_only=None if read_only is None else bool(read_only), risk=risk, device=bool(item.get("device")),
             required=tuple(required), patterns=tuple(patterns.items()),
             timeout_s=None if timeout is None else float(timeout), env=tuple(env.items()),
-            taint=None if taint is None else _TAINTS[taint],
+            taint=None if taint is None else _TAINTS[taint], sends=bool(item.get("sends")),
         )
     declared = props.get("action")
     if declared is None:

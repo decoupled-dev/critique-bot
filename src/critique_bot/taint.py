@@ -20,7 +20,8 @@ Sources (each marks the session tainted, with an audit record and a notice):
   cloned third-party repo), which taints from the start.
 
 While the session is tainted **and in auto mode**, :func:`check` denies: fetches and
-other network calls (``web_fetch``, network commands, ``git push``), writes and commands
+other network calls (``web_fetch``, network commands, ``git push``, a manifest action with
+``sends``), writes and commands
 outside the workspace; the egress proxy lets sandboxed commands reach only the model
 server, and closes the forwarded adb port too unless device logs are the only source.
 Other modes keep asking as usual (a person sees each such call). ``/trust`` lifts
@@ -247,6 +248,8 @@ def restriction(perm: Any) -> str:
     why = ""
     if kind == "network" or tool == "web_fetch":
         why = "it reaches the network"
+    elif getattr(perm, "sends", False):
+        why = "it sends data off this machine"
     elif kind in {"command", "outside"} and detail and _network(detail):
         why = "it reaches the network"
     elif kind == "outside" and tool not in _READ_TOOLS:

@@ -156,6 +156,7 @@ Each action may set these keys:
 | `timeout_s`, `env`, `taint` | as at the top level, for this action |
 | `risk` | a sentence: the call asks in every mode, auto included |
 | `device` | `true`: the action changes a connected device. It asks every time, in every mode, even with `"confirm_risky": false` |
+| `sends` | `true`: the action sends data off this machine without reaching the network itself, such as a push through a host helper. In a tainted session in auto mode it is refused, like `git push` |
 
 crit adds the `action` enum to `parameters`, and the action names are forgiving
 (`Settings-Get` works). `run` may be left out when every action has its own `argv`. Only
