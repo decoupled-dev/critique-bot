@@ -196,8 +196,13 @@ class HostServer:
 
     def __init__(self, projects_root: Path, config: BotConfig, *, host: str = "127.0.0.1", port: int = 8765,
                  insecure: bool = False, token: str | None = None, publish: bool = True, names: Any = (),
-                 peers: Any = (), unix: str | None = None) -> None:
+                 peers: Any = (), unix: str | None = None, open_access: bool = False) -> None:
         check_bind(host, insecure=insecure)
+        if open_access and not unix:
+            raise HostError("--no-token works only with --unix: a TCP port without a token would let anyone who "
+                            "reaches it run commands")
+        #: No token (``--no-token``): whoever can open the socket, or the host's forward of it, may use the page.
+        self.open_access = bool(open_access)
         self.allowed_names = allowed_names(host, names)
         #: When set, the only addresses that may connect (the container's bridge gateway).
         self.peers = frozenset(str(item).strip() for item in peers if str(item).strip())
@@ -532,4 +537,6 @@ def _protect(token: str) -> None:
 def page_url(server: HostServer, shown_host: str | None = None) -> str:
     """The address to open: the page, with the token after ``#`` (never sent to the server)."""
     base = server.url if shown_host is None else f"http://{shown_host}:{server.port}"
+    if getattr(server, "open_access", False):
+        return f"{base}/"
     return f"{base}/#token={server.token}"

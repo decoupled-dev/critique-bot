@@ -334,6 +334,22 @@ class UnixSocketTest(unittest.TestCase):
                             port=8782, unix=str(other), publish=False)
         self.assertEqual(other.read_text(encoding="utf-8"), "keep")
 
+    def test_no_token_on_a_socket(self) -> None:
+        self.app.close()
+        self.app = host.HostServer(Path(self.tmp.name) / "projects", BotConfig(url="http://127.0.0.1:9", model="Model"),
+                                   port=8781, unix=str(self.sock), open_access=True)
+        self.app.start()
+        self.assertEqual(self._get("/v1/health")[0], 200)
+        self.assertEqual(self._get("/v1/projects")[0], 200)
+        self.assertEqual(host.page_url(self.app), "http://127.0.0.1:8781/")
+        # the other checks stay: another host name is still refused
+        self.assertEqual(self._get("/v1/health", hostname="evil.example:8781")[0], 421)
+
+    def test_no_token_needs_a_socket(self) -> None:
+        with self.assertRaises(host.HostError):
+            host.HostServer(Path(self.tmp.name) / "p4", BotConfig(url="http://127.0.0.1:9", model="Model"),
+                            port=0, publish=False, open_access=True)
+
     def test_peers_do_not_apply_to_a_socket(self) -> None:
         with self.assertRaises(host.HostError):
             host.HostServer(Path(self.tmp.name) / "p3", BotConfig(url="http://127.0.0.1:9", model="Model"),

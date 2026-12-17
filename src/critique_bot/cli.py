@@ -1265,6 +1265,9 @@ def _main_host(argv: list[str]) -> int:
                         help="serve the page on this unix socket instead of a TCP port, for a container without a "
                         "network: the host forwards its 127.0.0.1:PORT to the socket (--port is then that port, "
                         "the one the browser opens)")
+    parser.add_argument("--no-token", action="store_true",
+                        help="with --unix only: the page asks for no token, so anyone who can reach the socket or "
+                        "the host's forward of it may use crit (one machine whose users you trust)")
     args = parser.parse_args(argv)
     peers = list(args.peer) + [item for item in os.environ.get("CRIT_HOST_PEERS", "").replace(",", " ").split() if item]
     from critique_bot import runas
@@ -1291,7 +1294,7 @@ def _main_host(argv: list[str]) -> int:
     try:
         app = host_mod.HostServer(Path(args.projects), config, host=listen, port=args.port,
                                   insecure=args.insecure, token=token, names=args.allow_name, peers=peers,
-                                  unix=args.unix)
+                                  unix=args.unix, open_access=args.no_token)
     except (server.ServerError, host_mod.HostError) as exc:
         log.notice(f"crit host: {exc}")
         return 1
@@ -1299,6 +1302,9 @@ def _main_host(argv: list[str]) -> int:
     print(f"crit host: projects in {app.projects.root}", file=sys.stderr)
     if app.unix:
         print(f"crit host: on unix socket {app.unix}; the host forwards 127.0.0.1:{app.port} to it", file=sys.stderr)
+    if app.open_access:
+        log.warn("crit host: --no-token: anyone who can reach the socket or its forward may use crit, "
+                 "and so may programs inside this container that run as this user")
     print(f"open: {host_mod.page_url(app, shown)}", file=sys.stderr, flush=True)
     try:
         app.serve_forever()

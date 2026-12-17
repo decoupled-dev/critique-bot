@@ -95,7 +95,7 @@ async function api(method, path, body) {
     headers: { Authorization: `Bearer ${state.token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (response.status === 401) { showLogin("The token was not accepted."); throw new Error("unauthorized"); }
+  if (response.status === 401) { showLogin(state.token ? "The token was not accepted." : ""); throw new Error("unauthorized"); }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error((data.error && data.error.message) || `HTTP ${response.status}`);
   return data;
@@ -106,7 +106,7 @@ const agentPath = (rest) => projectPath(`/sessions/${state.agent}${rest}`);
 // Server-sent events over fetch (the API needs the Authorization header, which EventSource cannot send).
 async function streamEvents(path, signal, onEvent) {
   const response = await fetch(path, { headers: { Authorization: `Bearer ${state.token}` }, signal });
-  if (response.status === 401) { showLogin("The token was not accepted."); throw new Error("unauthorized"); }
+  if (response.status === 401) { showLogin(state.token ? "The token was not accepted." : ""); throw new Error("unauthorized"); }
   if (!response.ok || !response.body) { const err = new Error(`HTTP ${response.status}`); err.status = response.status; throw err; }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -1359,7 +1359,8 @@ function wire() {
 }
 
 async function start() {
-  if (!state.token) { showLogin(""); return; }
+  // No token in this tab: ask anyway. A host started with --no-token answers, and one that needs
+  // a token answers 401, which shows the sign-in box.
   try {
     state.health = await api("GET", "/v1/health");
     $("sb-model").textContent = state.health.model || "";
@@ -1387,7 +1388,7 @@ takeToken();
 wire();
 start();
 setInterval(() => {
-  if (state.token && !$("app").hidden && !document.hidden) {
+  if (!$("app").hidden && !document.hidden) {
     loadAgents().catch(() => {});
     loadProjects().catch(() => {});
     if (!state.task) loadGit().catch(() => {});

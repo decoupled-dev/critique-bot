@@ -572,6 +572,12 @@ class _Handler(BaseHTTPRequestHandler):
                 pass
 
     def _authorize(self) -> None:
+        if getattr(self.app, "open_access", False):  # crit host --unix --no-token: the socket is the only lock
+            try:
+                self.connection.settimeout(None)
+            except OSError:
+                pass
+            return
         header = self.headers.get("Authorization") or ""
         scheme, _, given = header.partition(" ")
         if scheme.lower() != "bearer" or not hmac.compare_digest(given.strip().encode(), self.app.token.encode()):
