@@ -36,6 +36,7 @@ from critique_bot.tool_api import (
     normalize_args,
 )
 from critique_bot.tool_api import execute as _execute
+from critique_bot.tool_api import asks_in_auto as _asks_in_auto
 
 
 PARALLEL_WORKERS = 4
@@ -413,12 +414,13 @@ class Dispatch:
         """Ask the user unless the call only reads, the mode allows it, or it was always-allowed.
 
         ask: every edit, command, fetch, and outside path. edits: file edits in
-        the workspace run. auto: edits and fetches run, and so do read-only
-        commands; any other command asks (or runs once "always allow" covers its
-        program), since a command can send data off this machine in ways no check
-        sees. A risky command (a broad delete, git reset --hard, a push, a flash,
-        a secret file, a path outside the workspace) asks in every mode, unless
-        ``"confirm_risky": false``.
+        the workspace run. auto: everything runs (edits, commands, fetches, paths
+        outside the workspace, device actions) except a step that loses data for
+        good: a broad delete, git reset --hard / clean / a force push, a flash or
+        wipe, a formatted disk (``agent_tools.irreversible``), or a file that usually
+        holds secrets. That one asks, unless ``"confirm_risky": false``. Deny rules and the taint guard hold in every mode.
+        In ask and edits mode a risky step (a push, a secret file, a path outside
+        the workspace, a device action) asks as before.
         """
         kind = getattr(perm, "kind", "read") or "read"
         denied = _rule_denied(self.ctx, perm)
@@ -428,9 +430,11 @@ class Dispatch:
             return True, ""
         mode = self._approve_mode()
         risky = self._risk(perm)
-        # A device action (flash, reboot, install, ...) keeps asking even with "confirm_risky": false.
-        if risky and not self.confirm_risky and mode == "auto" and not str(getattr(perm, "key", "")).startswith("device:"):
-            risky = ""
+        if mode == "auto":
+            # Auto means full control: only a step that loses data for good (or touches a secrets
+            # file) still asks, and "confirm_risky": false lets that one run too.
+            if not risky or not _asks_in_auto(risky) or not self.confirm_risky:
+                return True, ""
         if not risky:
             # A command inside the OS sandbox (perm.contained) cannot write outside the workspace or
             # reach a host the egress allow-list does not allow, so auto mode runs it unasked.
@@ -494,19 +498,22 @@ class Dispatch:
 
     def _risk(self, perm: Any) -> str:
         declared = str(getattr(perm, "risk", "") or "")
-        if declared:
+        if declared and _asks_in_auto(declared):
             return declared
-        if getattr(perm, "kind", "") not in {"command", "outside"}:
-            return ""
-        check = getattr(agent_tools, "risky_command", None)
-        command = str(getattr(perm, "detail", "") or "")
-        if not callable(check) or not command:
-            return ""
-        try:
-            return str(check(command) or "")
-        except Exception as exc:
-            log.debug(f"risk check failed: {exc}")
-            return ""
+        found = ""
+        if getattr(perm, "kind", "") in {"command", "outside"}:
+            check = getattr(agent_tools, "risky_command", None)
+            command = str(getattr(perm, "detail", "") or "")
+            if callable(check) and command:
+                try:
+                    found = str(check(command) or "")
+                except Exception as exc:
+                    log.debug(f"risk check failed: {exc}")
+        # A command's own reason wins when it loses data ("adb uninstall" is a device change AND a
+        # delete: auto mode must see the delete).
+        if found and _asks_in_auto(found):
+            return found
+        return declared or found
 
     def _record(self, call: ToolCall, result: dict[str, Any]) -> None:
         """Remember what this call did, so an identical repeat can be answered without running it."""

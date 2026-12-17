@@ -77,7 +77,12 @@ class ManifestActionTests(_Isolated):
             perm = adb.permission({"action": action, **args}, ctx)
             self.assertEqual(perm.kind, "command", action)
             self.assertTrue(perm.key.startswith(manifest.DEVICE_KEY_PREFIX), action)
-            self.assertIn("changes the connected Android device", perm.risk)
+            # uninstall and flash lose data for good: their own reason, which auto mode asks about
+            if action in {"uninstall", "flash"}:
+                self.assertTrue(tool_api.irreversible(perm.risk), action)
+            else:
+                self.assertIn("changes the connected Android device", perm.risk)
+                self.assertFalse(tool_api.irreversible(perm.risk), action)
         for action, args in (("devices", {}), ("getprop", {"name": "ro.build.type"}), ("dumpsys", {"service": "car_service"}),
                              ("logcat", {"filter": "CarService:V *:S"})):
             self.assertEqual(adb.permission({"action": action, **args}, ctx).kind, "read", action)
@@ -211,14 +216,33 @@ class PackActivationTests(_Isolated):
 
 
 class DeviceSafetyTests(_Isolated):
-    def test_auto_mode_with_confirm_risky_off_still_asks_for_a_device_change(self) -> None:
+    def test_auto_mode_reboots_unasked_and_asks_before_a_flash(self) -> None:
+        for call, settings, expected in (({"action": "reboot"}, {}, 0),
+                                         ({"action": "flash", "partition": "boot", "image": "out/boot.img"}, {}, 1),
+                                         ({"action": "flash", "partition": "boot", "image": "out/boot.img"},
+                                          {"confirm_risky": False}, 0)):
+            self.assertEqual(len(self._auto_run(call, settings)), expected, (call, settings))
+
+    def _auto_run(self, call: dict, settings: dict) -> list[str]:
         from rich.console import Console
 
         from critique_bot import agent, agent_ui
         from critique_bot.agent import run_agent_loop
 
-        work = self.tmp / "ws"
-        work.mkdir()
+        work = Path(tempfile.mkdtemp(dir=self.tmp))
+        # The actions really run in auto mode: fakes on PATH, never the machine's adb or fastboot.
+        if os.name != "posix":
+            self.skipTest("the fake adb is a POSIX script")
+        bin_dir = work / "bin"
+        bin_dir.mkdir()
+        for name in ("adb", "fastboot"):
+            fake = bin_dir / name
+            fake.write_text(_FAKE_ADB.replace("{python}", sys.executable), encoding="utf-8")
+            fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+        env = mock.patch.dict(os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+                                           "FAKE_ADB_LOG": str(work / "calls.txt")})
+        env.start()
+        self.addCleanup(env.stop)
         loaded = ext_session.load_session(work, {"packs": ["aosp"]}, connect_mcp=False)
         old = tool_api.use_registry(loaded.registry(tool_api.builtin_registry()))
         self.addCleanup(tool_api.use_registry, old)
@@ -237,7 +261,7 @@ class DeviceSafetyTests(_Isolated):
             last_detail = None
 
             def __init__(self) -> None:
-                self.replies = ['<tool_call>\n{"tool": "adb", "arguments": {"action": "reboot"}}\n</tool_call>',
+                self.replies = ["<tool_call>\n" + json.dumps({"tool": "adb", "arguments": call}) + "\n</tool_call>",
                                 "COMPLETED"]
                 self.sent: list[str] = []
 
@@ -252,9 +276,8 @@ class DeviceSafetyTests(_Isolated):
             run_agent_loop(scripted, workspace=work, index_path=None, cache_dir=None, first_task="reboot it",
                            outcome=[], max_rounds=5, max_result_chars=8000, read_message=lambda: None,
                            emit=lambda _t: None, ask_user=lambda _q: None, approve_mode="auto",
-                           settings={"confirm_risky": False})
-        self.assertEqual(len(seen), 1, scripted.sent)
-        self.assertIn("changes the connected Android device", seen[0])
+                           settings=settings)
+        return seen
 
 
 # --------------------------------------------------------------------------- fake adb

@@ -177,15 +177,25 @@ class AdbTests(SecBase):
         self.assertEqual(wrongly, [])
 
     # SECURITY FINDING PM-8 (fixed): so auto mode (and every helper chat) runs them without asking
-    def test_auto_mode_asks_before_changing_the_device(self) -> None:
+    def test_auto_mode_changes_the_device_unasked(self) -> None:
+        # Auto mode is full control: a device change that loses nothing runs without a question.
         approvals = Approvals()
-        # A fake runner: no real adb is started.
-        runner = mock.Mock(return_value=mock.Mock(returncode=0, stdout=b"", stderr=b""))
+        runner = mock.Mock(return_value=mock.Mock(returncode=0, stdout=b"", stderr=b""))  # no real adb
         session = Scripted([call("run_command", command="adb shell dumpsys battery set level 1"), "COMPLETED"])
         with approvals.patch():
             self.loop(session, approve_mode="auto", runner=runner)
-        self.assertEqual(len(approvals.asked), 1)
-        runner.assert_not_called()
+        self.assertEqual(len(approvals.asked), 0)
+
+    def test_auto_mode_asks_before_deleting_on_the_device(self) -> None:
+        for command in ("adb uninstall com.example.app", "adb shell pm clear com.example.app",
+                        "adb shell recovery --wipe_data", "adb shell rm -rf /sdcard/Download"):
+            approvals = Approvals()
+            runner = mock.Mock(return_value=mock.Mock(returncode=0, stdout=b"", stderr=b""))
+            session = Scripted([call("run_command", command=command), "COMPLETED"])
+            with approvals.patch():
+                self.loop(session, approve_mode="auto", runner=runner)
+            self.assertEqual(len(approvals.asked), 1, command)
+            runner.assert_not_called()
 
     def test_plain_device_reads_stay_read_only(self) -> None:
         for command in ("adb devices", "adb shell getprop ro.build.fingerprint", "adb logcat -d"):

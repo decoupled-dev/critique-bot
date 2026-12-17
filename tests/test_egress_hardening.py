@@ -172,16 +172,16 @@ class AutoModeTests(unittest.TestCase):
         run.ctx = agent_tools.ToolContext(workspace=Path(tempfile.gettempdir()))
         return run
 
-    def test_auto_mode_asks_before_a_command_that_is_not_read_only(self) -> None:
-        from critique_bot import agent
-
+    def test_auto_mode_runs_commands_and_asks_only_before_losing_data(self) -> None:
         run = self._agent("auto")
         asked: list = []
         with patch("critique_bot.engine.ui._approve_prompt", side_effect=lambda perm, **_: asked.append(perm) or ("no", "")), \
              patch("critique_bot.engine.ui._ui_approve_mode", return_value="auto"):
             self.assertEqual(run._approved(agent_tools.Permission("command", "Run", "command:ls", "ls -la")), (True, ""))
             self.assertEqual(run._approved(agent_tools.Permission("edit", "Edit", "edit", "")), (True, ""))
-            approved, _ = run._approved(agent_tools.Permission("command", "Run", "command:python", "python x.py"))
+            self.assertEqual(run._approved(agent_tools.Permission("command", "Run", "command:python", "python x.py")), (True, ""))
+            self.assertEqual(run._approved(agent_tools.Permission("command", "Run", "command:git", "git push origin main")), (True, ""))
+            approved, _ = run._approved(agent_tools.Permission("command", "Run", "command:git", "git reset --hard HEAD~1"))
         self.assertFalse(approved)
         self.assertEqual(len(asked), 1)
 

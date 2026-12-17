@@ -358,10 +358,14 @@ class EngineTests(TempProject):
         self.assertEqual(asked, [])
         self.assertIn("$(id); rm -rf /", sent.sent[1])
 
-    def test_writing_manifest_tool_asks_even_in_auto_mode(self) -> None:
+    def test_writing_manifest_tool_runs_in_auto_mode_and_asks_in_ask_mode(self) -> None:
         write(self.user / "tools" / "echo.json", json.dumps({**ECHO_ARGS, "read_only": False}))
         found = session.load_session(self.root, {}, builtin_names=tool_api.ALLOWED_TOOLS)
-        sent, asked = self.run_loop(found, [_call("echo_args", text="x"), "COMPLETED"], mode="auto",
+        _sent, asked = self.run_loop(found, [_call("echo_args", text="x"), "COMPLETED"], mode="auto",
+                                     answer=("no", "not now"))
+        self.assertEqual(len(asked), 0)
+        found = session.load_session(self.root, {}, builtin_names=tool_api.ALLOWED_TOOLS)
+        sent, asked = self.run_loop(found, [_call("echo_args", text="x"), "COMPLETED"], mode="ask",
                                     answer=("no", "not now"))
         self.assertEqual(len(asked), 1)
         self.assertIn("denied by the user", sent.sent[1])

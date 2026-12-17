@@ -5068,6 +5068,10 @@ _RISKY_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
         (r"\bgit\b[^;&|\n]*\bfilter-(?:branch|repo)\b", "rewrites history"),
         (r"\brepo\s+upload\b", "uploads changes for review"),
         (r"\bfastboot\b[^;&|\n]*\b(?:flash|flashall|erase|format|oem|flashing|update|-w)\b", "writes to a device's partitions"),
+        (r"\badb\b[^;&|\n]*\buninstall\b", "deletes an app and its data from the device"),
+        (r"\badb\b[^;&|\n]*\bpm\s+(?:clear|uninstall)\b", "deletes an app's data on the device"),
+        (r"\badb\b[^;&|\n]*(?:--wipe_data|\bwipe\b|\bmaster_clear\b|\bfactory_reset\b)", "wipes the device's data"),
+        (r"\badb\b[^;&|\n]*\bshell\b[^;&|\n]*\brm\s+-[a-z]*r", "deletes files on the device"),
         (r"\b(?:mkfs(?:\.\w+)?|fdisk|parted|diskpart|format-volume|clear-disk|initialize-disk)\b", "formats or partitions a disk"),
         (r"(?:^|[\s;&|])format\s+[a-z]:", "formats a drive"),
         (r"\bdd\b[^;&|\n]*\bof=", "writes raw data with dd"),
@@ -5213,6 +5217,25 @@ def network_command(command: str) -> str:
         if any(pattern.search(view) for view in views):
             return reason
     return ""
+
+
+#: The risk reasons that lose data for good (a deleted tree, thrown-away work, a rewritten history,
+#: a flashed or wiped device, a formatted disk). Auto mode asks before these and runs everything else.
+_IRREVERSIBLE_STARTS = (
+    "deletes ", "throws away ", "discards ", "force-deletes ", "force-pushes ", "rewrites history",
+    "writes to a device's partitions", "wipes ", "overwrites ", "formats ", "writes raw data", "writes to a raw disk",
+)
+
+
+def irreversible(reason: str) -> bool:
+    """True when a risk ``reason`` (risky_command, a tool's risk) means data is lost for good."""
+    return str(reason or "").strip().lower().startswith(_IRREVERSIBLE_STARTS)
+
+
+def asks_in_auto(reason: str) -> bool:
+    """True when a step with this risk ``reason`` still asks in auto mode: it loses data for good, or it
+    reads or changes a file that usually holds secrets (a token there would go to the model)."""
+    return irreversible(reason) or str(reason or "") in {SECRET_RISK, SECRET_EDIT_RISK}
 
 
 def risky_command(command: str) -> str:

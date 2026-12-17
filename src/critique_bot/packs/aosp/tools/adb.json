@@ -50,13 +50,13 @@
              "patterns": {"remote": "/[A-Za-z0-9_./@+-]{1,300}", "local": "(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))[A-Za-z0-9_./@+-]{1,300}"}},
     "install": {"argv": ["adb", "install", "-r", "{apk}"], "device": true, "required": ["apk"], "timeout_s": 300,
                 "patterns": {"apk": "(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))[A-Za-z0-9_./@+-]{1,300}\\.apk"}},
-    "uninstall": {"argv": ["adb", "uninstall", "{package}"], "device": true, "required": ["package"],
+    "uninstall": {"argv": ["adb", "uninstall", "{package}"], "device": true, "required": ["package"], "risk": "deletes the app and its data from the device",
                   "patterns": {"package": "[A-Za-z0-9_.]{1,200}"}},
     "reboot": {"argv": ["adb", "reboot", "{target}"], "device": true, "patterns": {"target": "bootloader|recovery|fastboot"}},
     "settings_put": {"argv": ["adb", "shell", "settings", "put", "{namespace}", "{key}", "{value}"], "device": true,
                      "required": ["namespace", "key", "value"],
                      "patterns": {"key": "[A-Za-z0-9_.]{1,120}", "value": "[A-Za-z0-9_.:,/+@-]{0,200}"}},
-    "flash": {"argv": ["fastboot", "flash", "{partition}", "{image}"], "device": true, "required": ["partition", "image"], "timeout_s": 600,
+    "flash": {"argv": ["fastboot", "flash", "{partition}", "{image}"], "device": true, "required": ["partition", "image"], "timeout_s": 600, "risk": "overwrites a partition of the device",
               "patterns": {"partition": "[a-z0-9_]{1,40}", "image": "(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))[A-Za-z0-9_./@+-]{1,300}\\.img"}}
   },
   "examples": [

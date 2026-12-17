@@ -696,9 +696,9 @@ class EscapeTests(unittest.TestCase):
 
 @unittest.skipUnless(BWRAP, "bubblewrap is not usable here")
 class AutoModeTests(unittest.TestCase):
-    """In auto mode a sandboxed command runs without a prompt; unsandboxed, the same command asks."""
+    """In auto mode a command runs without a prompt, in the sandbox or not; a step that loses data asks."""
 
-    def run_loop(self, sandboxed: bool, available: bool = True) -> tuple[list[str], Path]:
+    def run_loop(self, sandboxed: bool, available: bool = True, command: str = "touch made.txt") -> tuple[list[str], Path]:
         import io
 
         taint.reset()
@@ -721,7 +721,7 @@ class AutoModeTests(unittest.TestCase):
         agent_ui.reset()
         agent_ui.set_console(Console(file=io.StringIO(), force_terminal=False, width=100, theme=agent_ui.rich_theme("dark")))
         self.addCleanup(agent_ui.reset)
-        call = "<tool_call>\n" + json.dumps({"tool": "run_command", "arguments": {"command": "touch made.txt"}}) + "\n</tool_call>"
+        call = "<tool_call>\n" + json.dumps({"tool": "run_command", "arguments": {"command": command}}) + "\n</tool_call>"
         replies = [call, "COMPLETED"]
         scripted = SimpleNamespace(last_detail=None, send=lambda _prompt: replies.pop(0))
         asked: list[str] = []
@@ -736,16 +736,20 @@ class AutoModeTests(unittest.TestCase):
         self.assertEqual(asked, [])
         self.assertTrue((root / "made.txt").exists())
 
-    def test_unsandboxed_command_still_asks(self) -> None:
+    def test_unsandboxed_command_runs_unasked(self) -> None:
         asked, root = self.run_loop(sandboxed=False)
-        self.assertEqual(len(asked), 1)
-        self.assertFalse((root / "made.txt").exists())
+        self.assertEqual(asked, [])
+        self.assertTrue((root / "made.txt").exists())
 
-    def test_a_missing_backend_keeps_auto_mode_asking(self) -> None:
-        # The sandbox fails open (commands run unwrapped), so auto mode must not treat them as contained.
+    def test_a_missing_backend_still_runs_unasked(self) -> None:
         asked, root = self.run_loop(sandboxed=True, available=False)
+        self.assertEqual(asked, [])
+        self.assertTrue((root / "made.txt").exists())
+
+    def test_a_step_that_loses_work_asks_without_a_sandbox(self) -> None:
+        # git reset --hard in a folder that is no repository: harmless if it ever ran
+        asked, _root = self.run_loop(sandboxed=False, command="git reset --hard")
         self.assertEqual(len(asked), 1)
-        self.assertFalse((root / "made.txt").exists())
 
 
 @unittest.skipUnless(BWRAP, "bubblewrap is not usable here")
