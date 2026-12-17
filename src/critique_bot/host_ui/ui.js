@@ -502,12 +502,12 @@ function termTheme() {
   const common = { background: css.getPropertyValue("--term-bg").trim(), foreground: css.getPropertyValue("--term-fg").trim(),
     cursor: css.getPropertyValue("--accent").trim(), cursorAccent: css.getPropertyValue("--term-bg").trim() };
   if (isDark()) {
-    return { ...common, selectionBackground: "rgba(224,138,95,.35)",
+    return { ...common, selectionBackground: "rgba(79,193,189,.35)",
       black: "#5c5a55", red: "#ef8478", green: "#8fd19e", yellow: "#e2c06a", blue: "#85b4ff", magenta: "#c79bf0", cyan: "#7fd3d6", white: "#d9d6cf",
       brightBlack: "#7a776f", brightRed: "#ff9d92", brightGreen: "#a8e3b4", brightYellow: "#f2d48a", brightBlue: "#a3c7ff",
       brightMagenta: "#dab8f7", brightCyan: "#9fe3e5", brightWhite: "#f5f3ee" };
   }
-  return { ...common, selectionBackground: "rgba(194,96,58,.22)",
+  return { ...common, selectionBackground: "rgba(15,123,122,.22)",
     black: "#1f1e1b", red: "#b4382f", green: "#2f7d47", yellow: "#8a6100", blue: "#2459b3", magenta: "#8a3fb3", cyan: "#16727a", white: "#8b897f",
     brightBlack: "#6f6d66", brightRed: "#c8473d", brightGreen: "#3a9156", brightYellow: "#9c6f00", brightBlue: "#2f6bd0",
     brightMagenta: "#9d4fc7", brightCyan: "#1a858e", brightWhite: "#4a4843" };

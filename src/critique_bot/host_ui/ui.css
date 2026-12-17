@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 — the crit host page: files, editor, terminal, agent */
 :root {
   --bg: #faf9f6; --side: #f2f0eb; --panel: #f5f3ee; --card: #ffffff; --text: #1f1e1b; --muted: #6f6d66;
-  --line: #e1ded6; --line-strong: #cfcbc1; --accent: #c2603a; --accent-soft: rgba(194, 96, 58, .12);
+  --line: #e1ded6; --line-strong: #cfcbc1; --accent: #0f7b7a; --accent-soft: rgba(15, 123, 122, .12); --on-accent: #ffffff;
   --good: #2f7d47; --bad: #b4382f; --warn: #a06a00; --code-bg: #f6f4ef; --user-bg: #efece5; --hover: rgba(0,0,0,.045);
   --tok-keyword: #8a3fb3; --tok-string: #2f7d47; --tok-number: #b25a00; --tok-comment: #8b897f;
   --tok-fn: #2459b3; --tok-type: #a1531f; --tok-meta: #7a6a00;
@@ -13,7 +13,7 @@
 }
 :root[data-theme="dark"] {
   --bg: #1b1a18; --side: #201f1d; --panel: #222120; --card: #262522; --text: #ecebe6; --muted: #a09d94;
-  --line: #34322e; --line-strong: #46433d; --accent: #e08a5f; --accent-soft: rgba(224, 138, 95, .15);
+  --line: #34322e; --line-strong: #46433d; --accent: #4fc1bd; --accent-soft: rgba(79, 193, 189, .15); --on-accent: #0b1f1e;
   --good: #72c48a; --bad: #ef8478; --warn: #e2b55a; --code-bg: #211f1d; --user-bg: #2c2a26; --hover: rgba(255,255,255,.05);
   --tok-keyword: #c79bf0; --tok-string: #8fd19e; --tok-number: #f2a65a; --tok-comment: #8e8b82;
   --tok-fn: #85b4ff; --tok-type: #f0b27a; --tok-meta: #e3d27a; --term-bg: #151413; --term-fg: #e8e6e1;
@@ -21,7 +21,7 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #1b1a18; --side: #201f1d; --panel: #222120; --card: #262522; --text: #ecebe6; --muted: #a09d94;
-    --line: #34322e; --line-strong: #46433d; --accent: #e08a5f; --accent-soft: rgba(224, 138, 95, .15);
+    --line: #34322e; --line-strong: #46433d; --accent: #4fc1bd; --accent-soft: rgba(79, 193, 189, .15); --on-accent: #0b1f1e;
     --good: #72c48a; --bad: #ef8478; --warn: #e2b55a; --code-bg: #211f1d; --user-bg: #2c2a26; --hover: rgba(255,255,255,.05);
     --tok-keyword: #c79bf0; --tok-string: #8fd19e; --tok-number: #f2a65a; --tok-comment: #8e8b82;
     --tok-fn: #85b4ff; --tok-type: #f0b27a; --tok-meta: #e3d27a; --term-bg: #151413; --term-fg: #e8e6e1;
@@ -35,7 +35,7 @@ input, select, textarea { background: var(--card); border: 1px solid var(--line-
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
 button { background: var(--card); border: 1px solid var(--line-strong); border-radius: 7px; padding: 6px 13px; cursor: pointer; }
 button:hover { border-color: var(--accent); }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 button.primary:hover { filter: brightness(1.06); }
 button.small { padding: 3px 10px; font-size: 12.5px; }
 button.icon { padding: 2px 8px; background: transparent; border-color: transparent; font-size: 15px; line-height: 1.4; color: var(--muted); }
@@ -43,7 +43,7 @@ button.icon:hover { border-color: var(--line-strong); color: var(--text); }
 button.small-icon { font-size: 13px; padding: 1px 6px; }
 button.link { border: 0; background: none; padding: 0; color: var(--muted); }
 button.link:hover { color: var(--accent); }
-button.primary kbd { background: transparent; color: #fff; border-color: rgba(255,255,255,.6); }
+button.primary kbd { background: transparent; color: var(--on-accent); border-color: currentColor; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 code { font-family: var(--mono); font-size: .92em; }
 kbd { font: 11.5px var(--mono); border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; background: var(--card); }
