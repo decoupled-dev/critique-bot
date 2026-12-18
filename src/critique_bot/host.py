@@ -64,9 +64,9 @@ PROJECT_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 _PROJECT_ROUTE = re.compile(r"/v1/projects/(?P<project>[a-z0-9][a-z0-9._-]{0,63})(?P<rest>/.*)")
 _TERMINAL_ROUTE = re.compile(r"/terminals(?:/(?P<tid>[0-9a-f]{8})(?P<action>/stream|/input|/resize)?)?")
 #: The page's files, served from critique_bot/host_ui/ (a flat folder: a name, no path).
-_PAGE_FILE = re.compile(r"/(?P<name>[a-z0-9][a-z0-9_-]{0,40}\.(?:html|js|css|svg))")
+_PAGE_FILE = re.compile(r"/(?P<name>[a-z0-9][a-z0-9_-]{0,40}\.(?:html|js|css|svg|woff2))")
 _PAGE_TYPES = {"html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8",
-               "css": "text/css; charset=utf-8", "svg": "image/svg+xml"}
+               "css": "text/css; charset=utf-8", "svg": "image/svg+xml", "woff2": "font/woff2"}
 #: Folders the file browser and the @-mention search leave out.
 _HIDDEN_DIRS = frozenset({".git", ".crit", ".bot", "node_modules", "__pycache__", ".gradle", ".idea", ".venv", "venv"})
 _SEARCH_SKIP = _HIDDEN_DIRS | {"build", "out", "dist", "target", ".cache"}

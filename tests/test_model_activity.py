@@ -123,3 +123,20 @@ class StreamTest(unittest.TestCase):
                 ui.model_stream("thinking", piece)
         self.assertEqual(sent, [{"type": "model_stream", "part": "thinking", "text": "a"},
                                 {"type": "model_stream", "part": "thinking", "text": "bcd"}])
+
+
+class PageFontsTest(unittest.TestCase):
+    def test_the_page_serves_its_fonts_and_the_policy_allows_only_its_own(self) -> None:
+        from pathlib import Path
+
+        from critique_bot import host, server
+
+        self.assertIsNotNone(host._PAGE_FILE.fullmatch("/hanken-grotesk.woff2"))
+        self.assertIsNone(host._PAGE_FILE.fullmatch("/../x.woff2"))
+        self.assertEqual(host._PAGE_TYPES["woff2"], "font/woff2")
+        ui = Path(host.__file__).parent / "host_ui"
+        for name in ("hanken-grotesk.woff2", "plex-mono-400.woff2", "plex-mono-500.woff2"):
+            self.assertEqual((ui / name).read_bytes()[:4], b"wOF2")
+            self.assertIn(f"url({name})", (ui / "ui.css").read_text())
+        self.assertIn("SIL Open Font License", (ui / "fonts.LICENSE").read_text())
+        self.assertIn("font-src 'self';", Path(server.__file__).read_text())

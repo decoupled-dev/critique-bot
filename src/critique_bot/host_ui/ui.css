@@ -1,30 +1,36 @@
 /* SPDX-License-Identifier: Apache-2.0 — the crit host page: files, editor, terminal, agent */
+/* Cabin's look (cabindesign.dev): Hanken Grotesk and IBM Plex Mono (fonts.LICENSE: SIL OFL 1.1), Quiet paper and ink by
+   day, warm graphite by night, ink as the accent. */
+@font-face { font-family: "Hanken Grotesk"; font-style: normal; font-weight: 100 900; font-display: swap; src: url(hanken-grotesk.woff2) format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 400; font-display: swap; src: url(plex-mono-400.woff2) format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 500; font-display: swap; src: url(plex-mono-500.woff2) format("woff2"); }
 :root {
-  --bg: #faf9f6; --side: #f2f0eb; --panel: #f5f3ee; --card: #ffffff; --text: #1f1e1b; --muted: #6f6d66;
-  --line: #e1ded6; --line-strong: #cfcbc1; --accent: #0f7b7a; --accent-soft: rgba(15, 123, 122, .12); --on-accent: #ffffff;
-  --good: #2f7d47; --bad: #b4382f; --warn: #a06a00; --code-bg: #f6f4ef; --user-bg: #efece5; --hover: rgba(0,0,0,.045);
+  --bg: #ffffff; --side: color-mix(in oklab, black 3%, white); --panel: color-mix(in oklab, black 4%, white); --card: #ffffff; --text: #1c1a17; --muted: #6b655d;
+  --line: color-mix(in oklab, black 10%, white); --line-strong: color-mix(in oklab, black 18%, white); --accent: #1c1a17; --accent-soft: color-mix(in oklab, #1c1a17 8%, white); --on-accent: #ffffff;
+  --good: #2f7d47; --bad: #b4382f; --warn: #a06a00; --code-bg: color-mix(in oklab, black 4%, white); --user-bg: color-mix(in oklab, black 6%, white); --hover: color-mix(in oklab, black 4%, transparent);
   --tok-keyword: #8a3fb3; --tok-string: #2f7d47; --tok-number: #b25a00; --tok-comment: #8b897f;
   --tok-fn: #2459b3; --tok-type: #a1531f; --tok-meta: #7a6a00;
-  --term-bg: #fbfaf7; --term-fg: #1f1e1b;
-  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: ui-monospace, "JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace;
-  --radius: 10px;
+  --term-bg: #fbfbfa; --term-fg: #1c1a17;
+  --font: "Hanken Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --radius: 14px;
   --left-w: 280px; --chat-w: 460px; --term-h: 260px;
 }
 :root[data-theme="dark"] {
-  --bg: #1b1a18; --side: #201f1d; --panel: #222120; --card: #262522; --text: #ecebe6; --muted: #a09d94;
-  --line: #34322e; --line-strong: #46433d; --accent: #4fc1bd; --accent-soft: rgba(79, 193, 189, .15); --on-accent: #0b1f1e;
-  --good: #72c48a; --bad: #ef8478; --warn: #e2b55a; --code-bg: #211f1d; --user-bg: #2c2a26; --hover: rgba(255,255,255,.05);
+  --bg: #121110; --side: #161514; --panel: #191817; --card: #1e1c1a; --text: #f4f2ef; --muted: #958f86;
+  --line: #2a2826; --line-strong: #3a3631; --accent: #f2eee8; --accent-soft: color-mix(in oklab, #f2eee8 10%, #121110); --on-accent: #121110;
+  --good: #72c48a; --bad: #ef8478; --warn: #e2b55a; --code-bg: #1a1917; --user-bg: #2c2926; --hover: color-mix(in oklab, white 5%, transparent);
   --tok-keyword: #c79bf0; --tok-string: #8fd19e; --tok-number: #f2a65a; --tok-comment: #8e8b82;
-  --tok-fn: #85b4ff; --tok-type: #f0b27a; --tok-meta: #e3d27a; --term-bg: #151413; --term-fg: #e8e6e1;
+  --tok-fn: #85b4ff; --tok-type: #f0b27a; --tok-meta: #e3d27a; --term-bg: #121110; --term-fg: #e8e6e1;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #1b1a18; --side: #201f1d; --panel: #222120; --card: #262522; --text: #ecebe6; --muted: #a09d94;
-    --line: #34322e; --line-strong: #46433d; --accent: #4fc1bd; --accent-soft: rgba(79, 193, 189, .15); --on-accent: #0b1f1e;
-    --good: #72c48a; --bad: #ef8478; --warn: #e2b55a; --code-bg: #211f1d; --user-bg: #2c2a26; --hover: rgba(255,255,255,.05);
+    --bg: #121110; --side: #161514; --panel: #191817; --card: #1e1c1a; --text: #f4f2ef; --muted: #958f86;
+    --line: #2a2826; --line-strong: #3a3631; --accent: #f2eee8; --accent-soft: color-mix(in oklab, #f2eee8 10%, #121110); --on-accent: #121110;
+    --good: #72c48a; --bad: #ef8478; --warn: #e2b55a; --code-bg: #1a1917; --user-bg: #2c2926; --hover: color-mix(in oklab, white 5%, transparent);
     --tok-keyword: #c79bf0; --tok-string: #8fd19e; --tok-number: #f2a65a; --tok-comment: #8e8b82;
-    --tok-fn: #85b4ff; --tok-type: #f0b27a; --tok-meta: #e3d27a; --term-bg: #151413; --term-fg: #e8e6e1;
+    --tok-fn: #85b4ff; --tok-type: #f0b27a; --tok-meta: #e3d27a; --term-bg: #121110; --term-fg: #e8e6e1;
   }
 }
 * { box-sizing: border-box; }
@@ -147,7 +153,7 @@ kbd { font: 11.5px var(--mono); border: 1px solid var(--line-strong); border-bot
 .chat-head { display: flex; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
 .chat-head select { flex: 1; min-width: 0; }
 .chat-bar { display: flex; align-items: center; gap: 4px; padding: 5px 10px; border-bottom: 1px solid var(--line); }
-.modes { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 7px; overflow: hidden; }
+.modes { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 999px; overflow: hidden; }
 .modes button { border: 0; border-radius: 0; padding: 2px 10px; font-size: 12.5px; background: transparent; }
 .modes button + button { border-left: 1px solid var(--line-strong); }
 .modes button[aria-checked="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
@@ -266,3 +272,17 @@ dialog::backdrop { background: rgba(0,0,0,.35); }
 
 /* the thinking as it streams: one line of the newest words */
 .thinking.live > summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .85; }
+
+/* ---- Cabin look: type, shape and motion (style only) ---- */
+body { font-size: 14.5px; letter-spacing: -0.003em; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+::selection { background: color-mix(in oklab, var(--accent) 22%, transparent); }
+button { border-radius: 999px; padding: 6px 15px; transition: background-color .2s var(--ease), border-color .2s var(--ease), opacity .2s var(--ease), transform .2s var(--ease); }
+button:hover { border-color: var(--text); }
+button.primary { background: var(--text); border-color: var(--text); color: var(--bg); font-weight: 600; }
+button.primary:hover { filter: none; opacity: .9; }
+button:active:not(:disabled) { transform: scale(.98); }
+input, select, textarea { border-radius: 12px; }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--text); }
+code, pre, kbd, .mono { font-family: var(--mono); }
+b, strong { font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: 1ms !important; animation-duration: 1ms !important; } }
