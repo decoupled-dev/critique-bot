@@ -190,7 +190,8 @@ class _Chat:
             self.install_history()
             mark = self.log.request(self.session, outgoing, attempt=attempt or None)
             try:
-                reply = self.session.send(outgoing)
+                with model_api.watch_stream(ui._model_stream):
+                    reply = self.session.send(outgoing)
                 problem = _provider_error(reply)
             except ChatError as exc:
                 reply, problem = "", f"the model request failed: {_one_line(str(exc), 160)}"

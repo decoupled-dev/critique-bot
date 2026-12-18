@@ -93,6 +93,10 @@ class NullUI:
     def tool_output(self, text: str) -> None:
         return None
 
+    def model_stream(self, kind: str, text: str) -> None:
+        """A piece of the model's reply as it streams (kind "thinking"); live display only."""
+        return None
+
     def waiting(self, active: bool, label: str = "") -> None:
         return None
 

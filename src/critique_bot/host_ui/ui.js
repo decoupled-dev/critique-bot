@@ -877,6 +877,7 @@ function toolLine(step) {
 }
 
 function finishTask(event) {
+  dropLiveThinking();   // a stopped task: what streamed is not the turn's thinking
   const task = state.task;
   state.task = null;
   $("status").hidden = true; $("send-stop").hidden = true;
@@ -907,6 +908,27 @@ function finishTask(event) {
   add(el("li", { class: "done-line" },
     el("span", { class: `badge ${ok ? "ok" : "bad"}` }, ok ? "done" : (event.code || "stopped").toLowerCase()),
     took > 0 ? el("span", {}, elapsed(took)) : null));
+}
+
+// The thinking as it streams (model_stream events, not kept): a closed box whose title is a ticker of the newest
+// words, so a long think shows motion; open it to read along. assistant_turn replaces it with the whole thinking.
+function liveThinking(piece) {
+  let box = state.liveThinking;
+  if (!box || !box.isConnected) {
+    box = el("details", { class: "thinking live" }, el("summary", {}, "Thinking…"), el("div", { class: "body" }, ""));
+    box.text = "";
+    state.liveThinking = box;
+    add(el("li", {}, box));
+  }
+  box.text = (box.text + piece).slice(-40000);
+  box.querySelector(".body").textContent = box.text;
+  const tail = box.text.replace(/\s+/g, " ").trim().slice(-110);
+  box.querySelector("summary").textContent = `Thinking… ${tail.length >= 110 ? "…" + tail.slice(tail.indexOf(" ") + 1) : tail}`;
+}
+function dropLiveThinking() {
+  const box = state.liveThinking;
+  if (box && box.parentElement) box.parentElement.remove();
+  state.liveThinking = null;
 }
 
 function addThinking(text, seconds) {
@@ -985,9 +1007,13 @@ function onEvent(event) {
       if (usage.prompt) { state.usage.prompt += usage.prompt; state.usage.lastPrompt = usage.prompt + (usage.completion || 0); }
       if (usage.completion) state.usage.completion += usage.completion;
       drawUsage();
+      dropLiveThinking();   // the whole thinking of this turn replaces what streamed
       if ((event.reasoning || "").trim()) addThinking(event.reasoning.trim(), Number(event.seconds || 0));
       break;
     }
+    case "model_stream":
+      if (event.part === "thinking" && state.task) liveThinking(event.text || "");
+      break;
     case "assistant_text":
       if ((event.text || "").trim()) { const li = el("li", { class: "msg-assistant" }); li.append(renderMarkdown(event.text)); add(li); }
       break;

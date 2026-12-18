@@ -247,6 +247,13 @@ def _tool_output(text: str) -> None:
     current().tool_output(text)
 
 
+def _model_stream(kind: str, text: str) -> None:
+    """A piece of the model's reply as it streams (kind "thinking"): shown live, never kept."""
+    show = getattr(current(), "model_stream", None)
+    if show is not None:
+        show(kind, text)
+
+
 def _set_active(name: str, count: int) -> None:
     setter = getattr(current(), "set_active", None)
     if callable(setter):

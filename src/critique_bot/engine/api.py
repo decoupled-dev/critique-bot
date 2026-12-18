@@ -101,6 +101,17 @@ class EventUI(ui_api.NullUI):
     def tool_output(self, text: str) -> None:
         self.handle._live("tool_output", text=text)
 
+    def model_stream(self, kind: str, text: str) -> None:
+        """The model's thinking as it streams, to the watching pages in batches (about 4 a second; never kept:
+        the whole thinking comes with the turn's assistant_turn event)."""
+        buffer = self.__dict__.setdefault("_stream_buffer", [])
+        buffer.append(text)
+        now = time.monotonic()
+        if now - self.__dict__.get("_stream_sent", 0.0) >= 0.25:
+            self.handle._live("model_stream", part=kind, text="".join(buffer))
+            buffer.clear()
+            self.__dict__["_stream_sent"] = now
+
     def show_diff(self, diff: str) -> bool:
         """The task's diff on disk goes to the clients as a notice (not to the server's terminal)."""
         self.handle._write("notice", kind="diff", text=diff)

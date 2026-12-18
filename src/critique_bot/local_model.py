@@ -29,7 +29,7 @@ from typing import Any, Iterator
 from urllib.parse import urlsplit
 
 from critique_bot import audit, log, run_stats
-from critique_bot.model_api import COMPLETION_IDLE, COMPLETION_STOPPED, ChatError, ChatProvider, ChatSession
+from critique_bot.model_api import COMPLETION_IDLE, COMPLETION_STOPPED, ChatError, ChatProvider, ChatSession, stream_piece
 from critique_bot.config import BotConfig
 
 #: How servers answer a chat request for a model they do not have.
@@ -602,6 +602,7 @@ class LocalModelClient:
             thought = delta.get("reasoning_content") or delta.get("reasoning")
             if isinstance(thought, str) and thought:
                 detail.setdefault("_reasoning", []).append(thought)
+                stream_piece("thinking", thought)
             for piece in delta.get("tool_calls") or []:
                 _merge_tool_call(detail.setdefault("_tool_calls", {}), piece)
             reason = choice.get("finish_reason")

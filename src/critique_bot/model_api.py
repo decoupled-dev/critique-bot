@@ -13,6 +13,9 @@ Cloud adapters (plan Stage 11) are to plug in behind the same two types.
 
 from __future__ import annotations
 
+import contextlib
+import threading
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -251,3 +254,29 @@ def activity(config: BotConfig) -> dict[str, Any]:
     from critique_bot import local_model
 
     return {**local_model.activity(config.url), "ours": local_model.in_flight()}
+
+
+_stream = threading.local()
+
+
+@contextlib.contextmanager
+def watch_stream(callback: Callable[[str, str], None]) -> Iterator[None]:
+    """While the calling thread waits for a reply, ``callback(kind, text)`` gets its pieces as they stream
+    (kind "thinking": the model's reasoning). For showing progress only: the reply itself is unchanged."""
+    previous = getattr(_stream, "callback", None)
+    _stream.callback = callback
+    try:
+        yield
+    finally:
+        _stream.callback = previous
+
+
+def stream_piece(kind: str, text: str) -> None:
+    """A provider reports a piece of the reply as it arrives (see :func:`watch_stream`); never raises."""
+    callback = getattr(_stream, "callback", None)
+    if callback is None or not text:
+        return
+    try:
+        callback(kind, text)
+    except Exception:  # noqa: BLE001 - a display problem must not break the model call
+        pass

@@ -76,3 +76,50 @@ class RouteTest(HostCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StreamTest(unittest.TestCase):
+    def test_watcher_is_per_thread_and_never_raises(self) -> None:
+        from critique_bot import model_api
+
+        got: list[tuple[str, str]] = []
+        with model_api.watch_stream(lambda kind, text: got.append((kind, text))):
+            model_api.stream_piece("thinking", "a")
+            other = threading.Thread(target=model_api.stream_piece, args=("thinking", "from another thread"))
+            other.start()
+            other.join()
+            with model_api.watch_stream(lambda kind, text: 1 / 0):
+                model_api.stream_piece("thinking", "boom")   # a broken display must not break the call
+            model_api.stream_piece("thinking", "b")
+        model_api.stream_piece("thinking", "after")
+        self.assertEqual(got, [("thinking", "a"), ("thinking", "b")])
+
+    def test_the_client_reports_thinking_as_it_streams(self) -> None:
+        from critique_bot import model_api
+
+        client = local_model.LocalModelClient.__new__(local_model.LocalModelClient)
+        got: list[str] = []
+        detail: dict = {}
+        with model_api.watch_stream(lambda kind, text: got.append(text)):
+            for piece in ("The focus ", "write races."):
+                client._chunk({"choices": [{"delta": {"reasoning_content": piece}}]}, detail)
+            client._chunk({"choices": [{"delta": {"content": "Fix it."}}]}, detail)
+        self.assertEqual(got, ["The focus ", "write races."])
+
+    def test_the_engine_sends_batches_as_live_events(self) -> None:
+        from critique_bot.engine.api import EventUI
+
+        sent: list[dict] = []
+
+        class Handle:
+            def _live(self, kind: str, **fields: object) -> None:
+                sent.append({"type": kind, **fields})
+
+        ui = EventUI.__new__(EventUI)
+        ui.handle = Handle()
+        clock = iter([100.0, 100.1, 100.2, 100.4, 100.5])
+        with mock.patch("critique_bot.engine.api.time.monotonic", lambda: next(clock)):
+            for piece in "abcde":
+                ui.model_stream("thinking", piece)
+        self.assertEqual(sent, [{"type": "model_stream", "part": "thinking", "text": "a"},
+                                {"type": "model_stream", "part": "thinking", "text": "bcd"}])
