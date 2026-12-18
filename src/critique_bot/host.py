@@ -9,6 +9,7 @@ its context. The routes of ``crit serve`` are served per project:
     GET  /                                   the web page (no token: it holds no secret)
     GET  /ui.js, /ui.css                     its script and style
     GET  /v1/health                          the host: version, projects root, model
+    GET  /v1/model/activity                  what the model server does now (counts only) and whether crit waits
     GET  /v1/roles                           the roles an agent can play
     GET  /v1/projects                        the projects
     POST /v1/projects                        {"name": "..."}: a new, empty project
@@ -38,6 +39,7 @@ import socket
 import socketserver
 import sys
 import threading
+import time
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -337,6 +339,17 @@ class HostServer:
             raise HttpError(409, "conflict", str(exc)) from exc
         raise HttpError(405, "method_not_allowed", f"{method} is not allowed here")
 
+    def _model_activity(self) -> dict[str, Any]:
+        """What the model server does now (llama.cpp /slots, counts only) and whether crit waits for it; at most
+        every 0.5 s whatever the number of open pages."""
+        lock = self.__dict__.setdefault("_activity_lock", threading.Lock())
+        with lock:
+            stamp, cached = self.__dict__.get("_activity", (0.0, {}))
+            if time.monotonic() - stamp > 0.5:
+                cached = model_api.activity(self.config)
+                self.__dict__["_activity"] = (time.monotonic(), cached)
+        return cached
+
     def _context_tokens(self) -> int | None:
         if self.config.local.num_ctx:
             return int(self.config.local.num_ctx)
@@ -381,6 +394,8 @@ class HostServer:
             return {"ok": True, "version": __version__, "projects_root": str(self.projects.root),
                     "projects": len(self.projects.names()), "model": model_api.model_label(self.config),
                     "model_name": self.config.model or "", "context_tokens": self._context_tokens()}
+        if path == "/v1/model/activity" and method == "GET":
+            return self._model_activity()
         if path == "/v1/roles" and method == "GET":
             from critique_bot.roles import ROLES
 

@@ -1042,9 +1042,43 @@ function updateStatus() {
   $("status").hidden = false;
   $("send-stop").hidden = false;
   const waiting = $("requests").childElementCount > 0;
-  $("status-text").textContent = waiting ? "Waiting for your answer…" : `${task.activity}…`;
-  const tokens = state.usage.completion ? ` · ↓ ${kTokens(state.usage.completion)}` : "";
+  refreshLive();
+  const shown = !waiting && task.activity === "Thinking" ? liveText() : null;
+  $("status-text").textContent = waiting ? "Waiting for your answer…" : shown && shown.verb ? `${shown.verb}…` : `${task.activity}…`;
+  const tokens = shown && shown.meta ? ` · ${shown.meta}` : state.usage.completion ? ` · ↓ ${kTokens(state.usage.completion)}` : "";
   $("status-meta").textContent = `(${elapsed(Date.now() - task.started)}${tokens} · esc to stop)`;
+}
+// What the model server does right now (GET /v1/model/activity: llama.cpp /slots, counts only), so a long wait
+// shows progress: reading the context · 14k tokens so far, or ↓ 812 tokens · 38/s, or that another agent has the model.
+const live = { last: null, at: 0, busy: false, rate: 0, readRate: 0 };
+async function refreshLive() {
+  if (live.busy || Date.now() - live.at < 700) return;
+  live.busy = true;
+  try {
+    const m = await api("GET", "/v1/model/activity");
+    const prev = live.last, now = Date.now(), dt = prev ? (now - prev.t) / 1000 : 0;
+    const smooth = (old, v) => (old ? old * 0.6 + v * 0.4 : v);
+    if (prev && dt > 0 && prev.state === m.state) {
+      if (m.state === "writing" && m.written > prev.written) live.rate = smooth(live.rate, (m.written - prev.written) / dt);
+      if (m.state === "reading" && m.read > prev.read) live.readRate = smooth(live.readRate, (m.read - prev.read) / dt);
+    } else if (m.state === "reading") live.readRate = 0;
+    m.t = now;
+    live.last = m;
+  } catch {
+    live.last = null;
+  } finally {
+    live.at = Date.now();
+    live.busy = false;
+  }
+}
+function liveText() {
+  const m = live.last;
+  if (!m || m.state === "unknown" || m.state === "idle") return null;
+  if (m.busy && !m.ours) return { verb: "Waiting for the model", meta: "it is busy with another agent; crit is next" };
+  if (m.state === "reading") {   // llama.cpp counts the prompt as it goes: no total, so no percentage or time left
+    return { verb: "Reading the context", meta: [`${kTokens(m.read)} tokens so far`, live.readRate ? `${kTokens(Math.round(live.readRate))}/s` : "", m.cached > 200 ? `${kTokens(m.cached)} cached` : ""].filter(Boolean).join(" · ") };
+  }
+  return { verb: "", meta: `↓ ${kTokens(m.written)} tokens${live.rate ? ` · ${Math.round(live.rate)}/s` : ""}` };
 }
 function drawUsage() {
   const limit = Number(state.health.context_tokens || 0);

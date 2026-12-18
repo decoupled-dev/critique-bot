@@ -244,3 +244,10 @@ def profiles_dir() -> Path:
     from critique_bot import profiles
 
     return profiles.user_dir()
+
+
+def activity(config: BotConfig) -> dict[str, Any]:
+    """What the model server does now (llama.cpp ``/slots``, counts only) and ``ours``: crit's model calls waiting."""
+    from critique_bot import local_model
+
+    return {**local_model.activity(config.url), "ours": local_model.in_flight()}

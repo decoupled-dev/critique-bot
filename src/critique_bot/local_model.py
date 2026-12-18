@@ -22,7 +22,9 @@ import http.client
 import json
 import re
 import socket
+import threading
 import time
+import urllib.request
 from typing import Any, Iterator
 from urllib.parse import urlsplit
 
@@ -44,6 +46,64 @@ _MIN_FIRST_CHUNK_SECONDS = 120.0
 _CONNECT_SECONDS = 15.0
 _PROBE_SECONDS = 10.0
 
+
+
+# crit's model calls now waiting for an answer: the page tells "crit's request" from another agent's with it
+_FLIGHT = {"n": 0}
+_FLIGHT_LOCK = threading.Lock()
+
+
+class _Flight:
+    def __enter__(self) -> None:
+        with _FLIGHT_LOCK:
+            _FLIGHT["n"] += 1
+
+    def __exit__(self, *exc: object) -> None:
+        with _FLIGHT_LOCK:
+            _FLIGHT["n"] -= 1
+
+
+def in_flight() -> int:
+    """How many model calls of this process wait for an answer."""
+    with _FLIGHT_LOCK:
+        return _FLIGHT["n"]
+
+
+def activity(url: str, timeout: float = 1.0) -> dict[str, Any]:
+    """What a llama.cpp server is doing now, from its ``/slots`` (counts only; it holds no text).
+
+    ``state`` is idle, reading (the prompt: ``read`` of ``prompt`` tokens, ``cached`` reused), writing
+    (``written`` tokens) or unknown (another server, no answer, or not this machine's loopback: never asked).
+    """
+    parts = urlsplit(url or "")
+    if parts.hostname not in {"127.0.0.1", "localhost", "::1"}:
+        return {"state": "unknown"}
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(f"{parts.scheme}://{parts.netloc}/slots", timeout=timeout) as response:
+            slots = json.loads(response.read(1_000_000))
+    except (OSError, ValueError):
+        return {"state": "unknown"}
+    if not isinstance(slots, list):
+        return {"state": "unknown"}
+    busy = [slot for slot in slots if isinstance(slot, dict) and slot.get("is_processing")]
+    out: dict[str, Any] = {"state": "idle", "slots": len(slots), "busy": len(busy)}
+    if not busy:
+        return out
+    slot = busy[0]
+    tokens = slot.get("next_token")
+    nxt = tokens[0] if isinstance(tokens, list) and tokens and isinstance(tokens[0], dict) else {}
+
+    def num(value: Any) -> int:
+        return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+    written, total, cached = num(nxt.get("n_decoded")), num(slot.get("n_prompt_tokens")), num(slot.get("n_prompt_tokens_cache"))
+    out.update(cached=cached, written=written)
+    if written:
+        out.update(state="writing", prompt=max(0, total - written))
+    else:
+        out.update(state="reading", prompt=total, read=min(total, cached + num(slot.get("n_prompt_tokens_processed"))))
+    return out
 
 class LocalModelError(ChatError):
     """The local model server did not complete a reply (a ChatError, so callers retry the same way)."""
@@ -393,6 +453,17 @@ class LocalModelClient:
         return [str(item.get("id") or "") for item in items or [] if isinstance(item, dict)]
 
     def chat(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        detail: dict[str, Any] | None = None,
+        tools: list[dict[str, Any]] | None = None,
+    ) -> str:
+        """One reply to ``messages``, streamed and joined (see :meth:`_chat`); counted in :func:`in_flight`."""
+        with _Flight():
+            return self._chat(messages, detail=detail, tools=tools)
+
+    def _chat(
         self,
         messages: list[dict[str, Any]],
         *,
